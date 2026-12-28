@@ -237,7 +237,13 @@ export const MODULE_META = {
   ] },
   summary: { title: '自我评价', single: true, fields: [
     { key: 'content', label: '自我评价', placeholder: '用 2~4 句话概括核心优势、行业经验与求职方向', type: 'textarea', span: 2 },
-  ] }
+  ] },
+  custom: { title: '自定义模块', fields: [
+    { key: 'title', label: '条目标题', placeholder: '如：公开发表的文章 / 志愿经历', span: 1 },
+    { key: 'subtitle', label: '副标题', placeholder: '如：主办方 / 角色', span: 1 },
+    { key: 'date', label: '时间', placeholder: '如：2023.04', span: 2 },
+    { key: 'description', label: '详细描述', placeholder: '每行一条', type: 'textarea', span: 2 },
+  ] },
 }
 
 export const MODULE_ICONS = {
