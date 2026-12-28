@@ -1,0 +1,321 @@
+import { useState } from 'react'
+import {
+  GripVertical, Eye, EyeOff, ChevronDown, ChevronUp, Plus, Trash2,
+  ArrowUp, ArrowDown, Palette, ListChecks, X, WandSparkles,
+} from 'lucide-react'
+import { MODULE_META, createEmptyItem } from '../data/resumeData'
+import ModuleIcon from './ModuleIcon'
+import StylePanel from './StylePanel'
+import CustomTemplatePanel from './CustomTemplatePanel'
+
+let uid = 0
+const nextId = (prefix) => `${prefix}_${Date.now()}_${++uid}`
+
+function Field({ field, value, onChange }) {
+  const common = {
+    className: 'field-input',
+    value: value ?? '',
+    placeholder: field.placeholder,
+    onChange: (e) => onChange(e.target.value),
+  }
+  return (
+    <label className={`field field-span-${field.span || 1}`}>
+      <span className="field-label">{field.label}</span>
+      {field.type === 'textarea' ? (
+        <textarea {...common} rows={field.key === 'content' ? 4 : 3} />
+      ) : field.type === 'select' ? (
+        <select {...common}>
+          <option value="">请选择</option>
+          {field.options.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
+        </select>
+      ) : (
+        <input {...common} type="text" />
+      )}
+    </label>
+  )
+}
+
+function ModuleCard({
+  module, dragId, overId,
+  onDragStart, onDragEnter, onDragEnd, onDrop,
+  onUpdate, onAddItem, onUpdateItem, onDeleteItem, onMoveItem, onDeleteModule,
+}) {
+  const [collapsed, setCollapsed] = useState(false)
+  const meta = MODULE_META[module.type]
+  const isSingle = Boolean(meta.single)
+
+  return (
+    <div
+      className={`module-card ${!module.visible ? 'is-hidden' : ''} ${dragId === module.id ? 'is-dragging' : ''} ${overId === module.id ? 'is-drag-over' : ''}`}
+      onDragOver={(e) => e.preventDefault()}
+      onDragEnter={() => onDragEnter(module.id)}
+      onDrop={(e) => { e.preventDefault(); onDrop(module.id) }}
+    >
+      <div className="module-header">
+        <span
+          className="drag-handle"
+          draggable
+          onDragStart={(e) => onDragStart(e, module.id)}
+          onDragEnd={onDragEnd}
+          title="拖拽调整模块顺序"
+        >
+          <GripVertical size={16} />
+        </span>
+        <span className="module-icon-wrap"><ModuleIcon type={module.type} size={15} /></span>
+        <input
+          className="module-title-input"
+          value={module.title}
+          onChange={(e) => onUpdate(module.id, { title: e.target.value })}
+          aria-label="模块标题"
+        />
+        <div className="module-header-actions">
+          <button
+            className={`icon-btn ${!module.visible ? 'muted' : ''}`}
+            onClick={() => onUpdate(module.id, { visible: !module.visible })}
+            title={module.visible ? '在简历中隐藏此模块' : '在简历中显示此模块'}
+          >
+            {module.visible ? <Eye size={15} /> : <EyeOff size={15} />}
+          </button>
+          {!['basic', 'summary'].includes(module.type) && (
+            <button
+              className="icon-btn danger-hover"
+              onClick={() => onDeleteModule(module.id)}
+              title="删除模块"
+            >
+              <Trash2 size={15} />
+            </button>
+          )}
+          <button
+            className="icon-btn"
+            onClick={() => setCollapsed((v) => !v)}
+            title={collapsed ? '展开模块' : '收起模块'}
+          >
+            {collapsed ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
+          </button>
+        </div>
+      </div>
+
+      {!collapsed && (
+        <div className="module-body">
+          {module.items.map((item, itemIndex) => (
+            <div className="item-block" key={itemIndex}>
+              <div className="item-block-head">
+                <span className="item-badge">
+                  {isSingle ? '内容' : `${itemIndex + 1}`}
+                </span>
+                <span className="item-summary">
+                  {Object.values(item).find((v) => v && v.trim()) || '未填写内容'}
+                </span>
+                {!isSingle && (
+                  <div className="item-actions">
+                    <button
+                      className="icon-btn tiny"
+                      disabled={itemIndex === 0}
+                      onClick={() => onMoveItem(module.id, itemIndex, -1)}
+                      title="上移"
+                    ><ArrowUp size={13} /></button>
+                    <button
+                      className="icon-btn tiny"
+                      disabled={itemIndex === module.items.length - 1}
+                      onClick={() => onMoveItem(module.id, itemIndex, 1)}
+                      title="下移"
+                    ><ArrowDown size={13} /></button>
+                    <button
+                      className="icon-btn tiny danger-hover"
+                      onClick={() => onDeleteItem(module.id, itemIndex)}
+                      title="删除此条"
+                    ><Trash2 size={13} /></button>
+                  </div>
+                )}
+              </div>
+              <div className="field-grid">
+                {meta.fields.map((field) => (
+                  <Field
+                    key={field.key}
+                    field={field}
+                    value={item[field.key]}
+                    onChange={(val) => onUpdateItem(module.id, itemIndex, field.key, val)}
+                  />
+                ))}
+              </div>
+            </div>
+          ))}
+          {!isSingle && (
+            <button className="add-item-btn" onClick={() => onAddItem(module.id)}>
+              <Plus size={14} /> 添加{meta.title.replace('经历', '').replace('特长', '').replace('荣誉', '')}条目
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+export default function EditorPanel({
+  resume, onModulesChange, onSettingsChange, onPresetsChange, onToast,
+}) {
+  const [tab, setTab] = useState(() => {
+    const initial = new URLSearchParams(window.location.search).get('tab')
+    return initial === 'style' || initial === 'custom' ? initial : 'content'
+  })
+  const [dragId, setDragId] = useState(null)
+  const [overId, setOverId] = useState(null)
+  const [addMenuOpen, setAddMenuOpen] = useState(false)
+
+  const modules = resume.modules
+
+  const patchModule = (id, patch) =>
+    onModulesChange(modules.map((m) => (m.id === id ? { ...m, ...patch } : m)))
+
+  const patchItem = (moduleId, itemIndex, key, value) =>
+    onModulesChange(modules.map((m) => {
+      if (m.id !== moduleId) return m
+      const items = m.items.map((it, i) => (i === itemIndex ? { ...it, [key]: value } : it))
+      return { ...m, items }
+    }))
+
+  const addItem = (moduleId) =>
+    onModulesChange(modules.map((m) => {
+      if (m.id !== moduleId) return m
+      return { ...m, items: [...m.items, createEmptyItem(m.type)] }
+    }))
+
+  const deleteItem = (moduleId, itemIndex) =>
+    onModulesChange(modules.map((m) => {
+      if (m.id !== moduleId) return m
+      const items = m.items.length > 1
+        ? m.items.filter((_, i) => i !== itemIndex)
+        : [createEmptyItem(m.type)]
+      return { ...m, items }
+    }))
+
+  const moveItem = (moduleId, itemIndex, delta) =>
+    onModulesChange(modules.map((m) => {
+      if (m.id !== moduleId) return m
+      const target = itemIndex + delta
+      if (target < 0 || target >= m.items.length) return m
+      const items = [...m.items]
+      const [moved] = items.splice(itemIndex, 1)
+      items.splice(target, 0, moved)
+      return { ...m, items }
+    }))
+
+  const deleteModule = (id) =>
+    onModulesChange(modules.filter((m) => m.id !== id))
+
+  const addModule = (type) => {
+    const meta = MODULE_META[type]
+    const newModule = {
+      id: nextId('mod'),
+      type,
+      title: type === 'custom' ? '自定义模块' : meta.title,
+      visible: true,
+      items: [createEmptyItem(type)],
+    }
+    onModulesChange([...modules, newModule])
+    setAddMenuOpen(false)
+  }
+
+  const onDragStart = (e, id) => {
+    setDragId(id)
+    e.dataTransfer.effectAllowed = 'move'
+    e.dataTransfer.setData('text/plain', id)
+  }
+  const onDragEnter = (id) => {
+    if (dragId && dragId !== id) setOverId(id)
+  }
+  const onDragEnd = () => { setDragId(null); setOverId(null) }
+  const onDrop = (targetId) => {
+    if (!dragId || dragId === targetId) { onDragEnd(); return }
+    const from = modules.findIndex((m) => m.id === dragId)
+    const to = modules.findIndex((m) => m.id === targetId)
+    if (from === -1 || to === -1) { onDragEnd(); return }
+    const next = [...modules]
+    const [moved] = next.splice(from, 1)
+    next.splice(to, 0, moved)
+    onModulesChange(next)
+    onDragEnd()
+  }
+
+  return (
+    <aside className="editor-panel no-print">
+      <div className="editor-tabs">
+        <button className={`editor-tab ${tab === 'content' ? 'active' : ''}`} onClick={() => setTab('content')}>
+          <ListChecks size={15} /> 简历内容
+        </button>
+        <button className={`editor-tab ${tab === 'style' ? 'active' : ''}`} onClick={() => setTab('style')}>
+          <Palette size={15} /> 模板样式
+        </button>
+        <button className={`editor-tab ${tab === 'custom' ? 'active' : ''}`} onClick={() => setTab('custom')}>
+          <WandSparkles size={15} /> 自定义模板
+        </button>
+      </div>
+
+      <div className="editor-scroll">
+        {tab === 'custom' ? (
+          <CustomTemplatePanel
+            resume={resume}
+            onSettingsChange={onSettingsChange}
+            onModulesChange={onModulesChange}
+            onPresetsChange={onPresetsChange}
+            onToast={onToast}
+          />
+        ) : tab === 'style' ? (
+          <StylePanel settings={resume.settings} onChange={onSettingsChange} onOpenBuilder={() => setTab('custom')} />
+        ) : (
+          <div className="module-list">
+            <div className="editor-tip">拖拽左侧手柄可调整模块顺序，点击眼睛图标控制是否显示在简历中</div>
+            {modules.map((m) => (
+              <ModuleCard
+                key={m.id}
+                module={m}
+                dragId={dragId}
+                overId={overId}
+                onDragStart={onDragStart}
+                onDragEnter={onDragEnter}
+                onDragEnd={onDragEnd}
+                onDrop={onDrop}
+                onUpdate={patchModule}
+                onAddItem={addItem}
+                onUpdateItem={patchItem}
+                onDeleteItem={deleteItem}
+                onMoveItem={moveItem}
+                onDeleteModule={deleteModule}
+              />
+            ))}
+
+            <div className="add-module-wrap">
+              <button className="add-module-btn" onClick={() => setAddMenuOpen((v) => !v)}>
+                <Plus size={15} /> 添加模块
+              </button>
+              {addMenuOpen && (
+                <div className="add-module-menu">
+                  <div className="add-module-menu-head">
+                    <span>选择要添加的模块</span>
+                    <button className="icon-btn tiny" onClick={() => setAddMenuOpen(false)}><X size={13} /></button>
+                  </div>
+                  {Object.entries(MODULE_META).map(([type, meta]) => {
+                    const exists = modules.some((m) => m.type === type)
+                    const disabled = meta.single && exists
+                    return (
+                      <button
+                        key={type}
+                        className="add-module-option"
+                        disabled={disabled}
+                        onClick={() => addModule(type)}
+                      >
+                        <ModuleIcon type={type} size={15} />
+                        <span>{meta.title}</span>
+                        {disabled && <small>已添加</small>}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    </aside>
+  )
+}
