@@ -1,7 +1,19 @@
 // 简历数据模型、字段定义、示例数据与本地持久化
+import { toRichHtml } from '../utils/richText'
 
 export const STORAGE_KEY = 'supercv_resume_v1' // 旧版单份简历存储（仅用于迁移）
 export const COLLECTION_KEY = 'supercv_resumes_v2' // 多份简历集合存储
+
+// 使用富文本编辑的字段；true 表示默认按「每行一条」列表编辑，false 为普通段落
+export const RICH_FIELDS = {
+  education: { description: true },
+  work: { description: true },
+  project: { description: true },
+  skill: { detail: false },
+  certificate: { description: false },
+  summary: { content: false },
+  custom: { description: true },
+}
 
 export const TEMPLATES = [
   { id: 'classic', name: '经典单栏', desc: '清爽专业 · 适用性最广' },
@@ -129,7 +141,7 @@ export const MODULE_META = {
     { key: 'department', label: '所属部门', placeholder: '如：增长产品部', span: 2 },
     { key: 'startDate', label: '开始时间', placeholder: '2021.03', span: 1 },
     { key: 'endDate', label: '结束时间', placeholder: '至今', span: 1 },
-    { key: 'description', label: '工作内容与成果', placeholder: '建议用「动词 + 任务 + 量化结果」分行描述，每行一条', type: 'textarea', span: 2 },
+    { key: 'description', label: '工作内容与成果', placeholder: '建议用「动词 + 任务 + 量化结果」分行描述，每行一条，可加粗关键数据', type: 'textarea', span: 2 },
   ] },
   project: { title: '项目经历', fields: [
     { key: 'name', label: '项目名称', placeholder: '如：会员增长体系重构', span: 1 },
@@ -319,9 +331,20 @@ export function normalizeResume(parsed) {
       ? settings.customLayout.columnOrder
       : ['left', 'right'],
   }
+  const modules = (parsed.modules || []).map((m) => ({
+    ...m,
+    items: (m.items || []).map((item) => {
+      const richFields = RICH_FIELDS[m.type] || {}
+      const next = { ...item }
+      for (const [key, list] of Object.entries(richFields)) {
+        if (next[key] != null) next[key] = toRichHtml(next[key], { list })
+      }
+      return next
+    }),
+  }))
   return {
     title: parsed.title || '我的简历',
-    modules: parsed.modules,
+    modules,
     settings,
     stylePresets: Array.isArray(parsed.stylePresets) ? parsed.stylePresets : [],
   }

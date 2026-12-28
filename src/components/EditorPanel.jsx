@@ -3,26 +3,42 @@ import {
   GripVertical, Eye, EyeOff, ChevronDown, ChevronUp, Plus, Trash2,
   ArrowUp, ArrowDown, Palette, ListChecks, X, WandSparkles,
 } from 'lucide-react'
-import { MODULE_META, createEmptyItem } from '../data/resumeData'
+import { MODULE_META, RICH_FIELDS, createEmptyItem } from '../data/resumeData'
+import { htmlToPlain } from '../utils/richText'
 import ModuleIcon from './ModuleIcon'
 import StylePanel from './StylePanel'
 import CustomTemplatePanel from './CustomTemplatePanel'
+import RichTextEditor from './RichTextEditor'
 
 let uid = 0
 const nextId = (prefix) => `${prefix}_${Date.now()}_${++uid}`
 
-function Field({ field, value, onChange }) {
+function Field({ field, moduleType, value, onChange }) {
   const common = {
     className: 'field-input',
     value: value ?? '',
     placeholder: field.placeholder,
     onChange: (e) => onChange(e.target.value),
   }
+  const richList = RICH_FIELDS[moduleType]?.[field.key]
+  const Tag = richList !== undefined ? 'div' : 'label'
+
   return (
-    <label className={`field field-span-${field.span || 1}`}>
-      <span className="field-label">{field.label}</span>
-      {field.type === 'textarea' ? (
-        <textarea {...common} rows={field.key === 'content' ? 4 : 3} />
+    <Tag className={`field field-span-${field.span || 1}`}>
+      <span className="field-label">
+        {field.label}
+        {richList !== undefined && <em className="field-rich-badge">富文本</em>}
+      </span>
+      {richList !== undefined ? (
+        <RichTextEditor
+          value={value}
+          onChange={onChange}
+          placeholder={field.placeholder}
+          list={richList}
+          ariaLabel={`${field.label}（富文本）`}
+        />
+      ) : field.type === 'textarea' ? (
+        <textarea {...common} rows={3} />
       ) : field.type === 'select' ? (
         <select {...common}>
           <option value="">请选择</option>
@@ -31,7 +47,7 @@ function Field({ field, value, onChange }) {
       ) : (
         <input {...common} type="text" />
       )}
-    </label>
+    </Tag>
   )
 }
 
@@ -127,7 +143,9 @@ function ModuleCard({
                   {isSingle ? '内容' : `${itemIndex + 1}`}
                 </span>
                 <span className="item-summary">
-                  {Object.values(item).find((v) => v && v.trim()) || '未填写内容'}
+                  {Object.values(item)
+                    .map((v) => (typeof v === 'string' ? htmlToPlain(v).split('\n')[0] : ''))
+                    .find(Boolean) || '未填写内容'}
                 </span>
                 {!isSingle && (
                   <div className="item-actions">
@@ -156,6 +174,7 @@ function ModuleCard({
                   <Field
                     key={field.key}
                     field={field}
+                    moduleType={module.type}
                     value={item[field.key]}
                     onChange={(val) => onUpdateItem(module.id, itemIndex, field.key, val)}
                   />

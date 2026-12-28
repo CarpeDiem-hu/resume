@@ -1,5 +1,26 @@
 import { Phone, Mail, MapPin, Link2 } from 'lucide-react'
 import { DEFAULT_CUSTOM_LAYOUT } from '../data/resumeData'
+import { hasRichMarkup, sanitizeHtml } from '../utils/richText'
+
+function RichBlock({ value, className = '', list = true }) {
+  if (!value) return null
+  if (hasRichMarkup(value)) {
+    return (
+      <div
+        className={`r-rich ${className}`}
+        dangerouslySetInnerHTML={{ __html: sanitizeHtml(value) }}
+      />
+    )
+  }
+  if (list) {
+    const lines = splitLines(value)
+    return lines.length
+      ? <ul className={`r-bullets ${className}`}>{lines.map((line, i) => <li key={i}>{line}</li>)}</ul>
+      : null
+  }
+  const text = String(value).trim()
+  return text ? <div className={`r-rich ${className}`}>{text}</div> : null
+}
 
 function placementOf(module, placements = {}) {
   return placements[module.id] || placements[module.type] || (module.type === 'basic' ? 'left' : 'right')
@@ -105,13 +126,13 @@ function Entry({ module, item, variant }) {
   let bullets = lines
 
   if (type === 'summary') {
-    return <div className="r-summary">{splitLines(item.content).join(' ')}</div>
+    return <RichBlock value={item.content} className="r-summary" list={false} />
   } else if (type === 'skill') {
     return (
       <div className="r-skill-row">
         <span className="r-skill-name">{item.name}</span>
         {item.level && <span className="r-skill-level">{item.level}</span>}
-        {item.detail && <span className="r-skill-detail">{item.detail}</span>}
+        <RichBlock value={item.detail} className="r-skill-detail" list={false} />
       </div>
     )
   } else if (type === 'education') {
@@ -125,7 +146,7 @@ function Entry({ module, item, variant }) {
     subtitle = item.role
   } else if (type === 'certificate') {
     title = item.name
-    subtitle = join(item.issuer, item.description)
+    subtitle = item.issuer
     showDate = item.date
     bullets = []
   } else {
@@ -133,6 +154,8 @@ function Entry({ module, item, variant }) {
     subtitle = item.subtitle
     bullets = lines
   }
+
+  const richDescription = hasRichMarkup(item.description || '')
 
   return (
     <div className={`r-entry r-entry--${variant}`}>
@@ -143,11 +166,15 @@ function Entry({ module, item, variant }) {
         </div>
         {showDate && <span className="r-entry-date">{showDate}</span>}
       </div>
-      {bullets.length > 0 && (
+      {type === 'certificate' ? (
+        <RichBlock value={item.description} className="r-entry-rich" list={false} />
+      ) : richDescription ? (
+        <RichBlock value={item.description} className="r-entry-bullets" list />
+      ) : bullets.length > 0 ? (
         <ul className="r-bullets">
           {bullets.map((line, i) => <li key={i}>{line}</li>)}
         </ul>
-      )}
+      ) : null}
     </div>
   )
 }
