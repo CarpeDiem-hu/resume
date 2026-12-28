@@ -211,7 +211,8 @@ export const MODULE_META = {
   work: { title: '工作经历', fields: [
     { key: 'company', label: '公司名称', placeholder: '如：XX 科技有限公司', span: 1 },
     { key: 'position', label: '职位名称', placeholder: '如：高级产品经理', span: 1 },
-    { key: 'department', label: '所属部门', placeholder: '如：增长产品部', span: 2 },
+    { key: 'department', label: '所属部门', placeholder: '如：增长产品部', span: 1 },
+    { key: 'city', label: '所在城市', placeholder: '如：杭州', span: 1 },
     { key: 'startDate', label: '开始时间', placeholder: '2021.03', span: 1 },
     { key: 'endDate', label: '结束时间', placeholder: '至今', span: 1 },
     { key: 'description', label: '工作内容与成果', placeholder: '建议用「动词 + 任务 + 量化结果」分行描述，每行一条，可加粗关键数据', type: 'textarea', span: 2 },
@@ -236,13 +237,7 @@ export const MODULE_META = {
   ] },
   summary: { title: '自我评价', single: true, fields: [
     { key: 'content', label: '自我评价', placeholder: '用 2~4 句话概括核心优势、行业经验与求职方向', type: 'textarea', span: 2 },
-  ] },
-  custom: { title: '自定义模块', fields: [
-    { key: 'title', label: '条目标题', placeholder: '如：公开发表的文章 / 志愿经历', span: 1 },
-    { key: 'subtitle', label: '副标题', placeholder: '如：主办方 / 角色', span: 1 },
-    { key: 'date', label: '时间', placeholder: '如：2023.04', span: 2 },
-    { key: 'description', label: '详细描述', placeholder: '每行一条', type: 'textarea', span: 2 },
-  ] },
+  ] }
 }
 
 export const MODULE_ICONS = {

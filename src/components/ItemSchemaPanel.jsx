@@ -1,7 +1,16 @@
-import { GripVertical, Plus, Trash2, X, ArrowUp, ArrowDown, RotateCcw } from 'lucide-react'
+import { useRef, useState } from 'react'
+import { GripVertical, Plus, Trash2, X, ArrowUp, ArrowDown, RotateCcw, Check } from 'lucide-react'
 import { FIELD_TYPES } from '../data/resumeData'
+import { useFlipReorder } from '../utils/useFlipReorder'
 
 export default function ItemSchemaPanel({ schema, onChange, onReset, onClose }) {
+  const [dragKey, setDragKey] = useState(null)
+  const [dropAt, setDropAt] = useState(null)
+  const dragKeyRef = useRef(null)
+  const rowsRef = useRef(null)
+  const orderKey = schema.map((f) => f.key).join('|')
+  useFlipReorder(rowsRef, orderKey)
+
   const updateField = (index, patch) => {
     const next = schema.map((f, i) => (i === index ? { ...f, ...patch } : f))
     onChange(next)
@@ -38,6 +47,53 @@ export default function ItemSchemaPanel({ schema, onChange, onReset, onClose }) 
     ])
   }
 
+  // ---- 字段拖拽排序 ----
+  const onDragStart = (e, key) => {
+    dragKeyRef.current = key
+    setDragKey(key)
+    setDropAt(null)
+    e.dataTransfer.effectAllowed = 'move'
+    e.dataTransfer.setData('text/plain', key)
+    e.stopPropagation()
+  }
+
+  const endDrag = () => {
+    dragKeyRef.current = null
+    setDragKey(null)
+    setDropAt(null)
+  }
+
+  const updateDropAt = (e) => {
+    const container = rowsRef.current
+    if (!container || !dragKeyRef.current) return
+    const rows = [...container.querySelectorAll('[data-flip-id]')]
+    let at = rows.length
+    for (let i = 0; i < rows.length; i++) {
+      const rect = rows[i].getBoundingClientRect()
+      if (e.clientY < rect.top + rect.height / 2) {
+        at = i
+        break
+      }
+    }
+    setDropAt((prev) => (prev === at ? prev : at))
+  }
+
+  const onDrop = (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    const key = dragKeyRef.current || e.dataTransfer.getData('text/plain')
+    const from = schema.findIndex((f) => f.key === key)
+    const at = dropAt
+    endDrag()
+    if (from === -1 || at == null) return
+    const to = at > from ? at - 1 : at
+    if (to === from || to < 0 || to >= schema.length) return
+    const next = [...schema]
+    const [moved] = next.splice(from, 1)
+    next.splice(to, 0, moved)
+    onChange(next)
+  }
+
   return (
     <div className="schema-panel">
       <div className="schema-panel-head">
@@ -50,11 +106,34 @@ export default function ItemSchemaPanel({ schema, onChange, onReset, onClose }) 
         </div>
       </div>
 
-      <div className="schema-rows">
+      <div
+        className="schema-rows"
+        ref={rowsRef}
+        onDragOver={(e) => {
+          if (!dragKeyRef.current) return
+          e.preventDefault()
+          e.stopPropagation()
+          e.dataTransfer.dropEffect = 'move'
+          updateDropAt(e)
+        }}
+        onDrop={onDrop}
+      >
         {schema.map((field, i) => (
-          <div className="schema-row-wrap" key={field.key}>
+          <div
+            className={`schema-row-wrap ${dragKey === field.key ? 'is-dragging' : ''} ${dropAt === i ? 'is-drop-before' : ''} ${dropAt === schema.length && i === schema.length - 1 ? 'is-drop-after' : ''}`}
+            key={field.key}
+            data-flip-id={field.key}
+          >
             <div className="schema-row">
-              <span className="schema-grip"><GripVertical size={13} /></span>
+              <span
+                className="schema-grip"
+                draggable
+                onDragStart={(e) => onDragStart(e, field.key)}
+                onDragEnd={endDrag}
+                title="按住拖动调整字段顺序"
+              >
+                <GripVertical size={13} />
+              </span>
               <input
                 className="schema-label-input"
                 value={field.label}
@@ -119,7 +198,12 @@ export default function ItemSchemaPanel({ schema, onChange, onReset, onClose }) 
 
       <div className="schema-footer">
         <button className="add-field-btn" onClick={addField}><Plus size={13} /> 新增字段</button>
-        <span className="schema-hint">仅影响当前条目，实时同步右侧预览</span>
+        <div className="schema-footer-right">
+          <span className="schema-hint">拖动左侧手柄可调整字段顺序</span>
+          <button className="schema-save-btn" onClick={onClose} title="保存并收起字段配置">
+            <Check size={13} /> 保存
+          </button>
+        </div>
       </div>
     </div>
   )
