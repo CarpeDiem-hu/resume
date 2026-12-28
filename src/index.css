@@ -302,9 +302,31 @@ button { cursor: pointer; }
 .icon-btn.tiny { width: 22px; height: 22px; }
 
 .module-body { padding: 12px; }
-.item-block { padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px dashed #e5e9f0; }
+.item-block {
+  position: relative;
+  padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px dashed #e5e9f0;
+  border-radius: 4px;
+  transition: opacity 0.15s;
+}
 .item-block:last-of-type { border-bottom: none; margin-bottom: 6px; padding-bottom: 0; }
+.item-block.is-dragging { opacity: 0.45; }
+.item-block.is-dragging .item-badge { background: var(--brand); color: #fff; }
+.item-block.is-drop-before::before,
+.item-block.is-drop-after::after {
+  content: ''; position: absolute; left: 0; right: 0; height: 2px;
+  background: var(--brand); border-radius: 2px;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15);
+}
+.item-block.is-drop-before::before { top: -7px; }
+.item-block.is-drop-after::after { bottom: -7px; }
 .item-block-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.item-drag-handle {
+  color: #cbd5e1; display: grid; place-items: center; flex-shrink: 0;
+  cursor: grab; padding: 3px 1px; margin-left: -3px; border-radius: 3px;
+  transition: color 0.15s, background 0.15s;
+}
+.item-drag-handle:hover { color: var(--brand); background: var(--brand-soft); }
+.item-drag-handle:active { cursor: grabbing; }
 .item-badge {
   min-width: 20px; height: 20px; padding: 0 5px; border-radius: 4px;
   background: #eef2ff; color: #4f46e5; font-size: 11px; font-weight: 700;

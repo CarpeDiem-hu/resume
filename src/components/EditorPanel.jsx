@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import {
   GripVertical, Eye, EyeOff, ChevronDown, ChevronUp, Plus, Trash2,
   ArrowUp, ArrowDown, Palette, ListChecks, X, WandSparkles, SlidersHorizontal, Calendar,
@@ -131,13 +131,95 @@ function ModuleCard({
   module, index, total, dragId, overId, basicPinned,
   onDragStart, onDragEnter, onDragEnd, onDrop, onMoveModule,
   onUpdate, onAddItem, onUpdateItem, onDeleteItem, onMoveItem, onDeleteModule,
-  onSchemaChange, onResetSchema,
+  onReorderItems, onSchemaChange, onResetSchema,
 }) {
   const [collapsed, setCollapsed] = useState(false)
   const [schemaOpen, setSchemaOpen] = useState(null)
+  const [dragItem, setDragItem] = useState(null)
+  const [itemDropAt, setItemDropAt] = useState(null)
+  const itemDragRef = useRef(null)
+  const bodyRef = useRef(null)
+  const itemFlipRef = useRef(null)
   const meta = MODULE_META[module.type]
   const isSingle = Boolean(meta.single)
   const pinned = basicPinned && module.type === 'basic'
+
+  // 条目重排后的 FLIP 过渡动画（条目以索引作为 key，按旧位置 -> 新位置映射计算位移）
+  useLayoutEffect(() => {
+    const pending = itemFlipRef.current
+    if (!pending) return
+    itemFlipRef.current = null
+    const body = bodyRef.current
+    if (!body) return
+    const nodes = [...body.querySelectorAll('.item-block')]
+    nodes.forEach((node, i) => {
+      const oldTop = pending.get(i)
+      if (oldTop == null) return
+      const delta = oldTop - node.getBoundingClientRect().top
+      if (Math.abs(delta) < 1) return
+      node.style.transition = 'none'
+      node.style.transform = `translateY(${delta}px)`
+      node.style.zIndex = '3'
+      requestAnimationFrame(() => {
+        node.style.transition = 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1)'
+        node.style.transform = ''
+        setTimeout(() => {
+          node.style.transition = ''
+          node.style.zIndex = ''
+        }, 260)
+      })
+    })
+  })
+
+  const endItemDrag = () => {
+    itemDragRef.current = null
+    setDragItem(null)
+    setItemDropAt(null)
+  }
+
+  const onItemDragStart = (e, idx) => {
+    itemDragRef.current = idx
+    setDragItem(idx)
+    setItemDropAt(null)
+    e.dataTransfer.effectAllowed = 'move'
+    e.dataTransfer.setData('text/plain', `item:${idx}`)
+    e.stopPropagation()
+  }
+
+  const updateItemDropAt = (e) => {
+    const body = bodyRef.current
+    if (!body || itemDragRef.current === null) return
+    const blocks = [...body.querySelectorAll('.item-block')]
+    let at = blocks.length
+    for (let i = 0; i < blocks.length; i++) {
+      const rect = blocks[i].getBoundingClientRect()
+      if (e.clientY < rect.top + rect.height / 2) {
+        at = i
+        break
+      }
+    }
+    setItemDropAt((prev) => (prev === at ? prev : at))
+  }
+
+  const onItemDrop = (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    const from = itemDragRef.current
+    const at = itemDropAt
+    const body = bodyRef.current
+    endItemDrag()
+    if (from == null || at == null || !body) return
+    const to = at > from ? at - 1 : at
+    if (to === from || to < 0 || to >= module.items.length) return
+    const oldTops = [...body.querySelectorAll('.item-block')].map((n) => n.getBoundingClientRect().top)
+    const order = module.items.map((_, i) => i)
+    const [movedIdx] = order.splice(from, 1)
+    order.splice(to, 0, movedIdx)
+    const flipMap = new Map()
+    order.forEach((oldIdx, newIdx) => flipMap.set(newIdx, oldTops[oldIdx]))
+    itemFlipRef.current = flipMap
+    onReorderItems(module.id, from, to)
+  }
 
   return (
     <div
@@ -214,13 +296,39 @@ function ModuleCard({
       </div>
 
       {!collapsed && (
-        <div className="module-body">
+        <div
+          className="module-body"
+          ref={bodyRef}
+          onDragOver={(e) => {
+            if (itemDragRef.current === null) return
+            e.preventDefault()
+            e.stopPropagation()
+            e.dataTransfer.dropEffect = 'move'
+            updateItemDropAt(e)
+          }}
+          onDrop={onItemDrop}
+        >
           {module.items.map((item, itemIndex) => {
             const schema = itemSchemaFor(module.type, item)
             const open = schemaOpen === itemIndex
+            const canDragItem = !isSingle && module.items.length > 1
             return (
-              <div className="item-block" key={itemIndex}>
+              <div
+                className={`item-block ${dragItem === itemIndex ? 'is-dragging' : ''} ${itemDropAt === itemIndex ? 'is-drop-before' : ''} ${itemDropAt === module.items.length && itemIndex === module.items.length - 1 ? 'is-drop-after' : ''}`}
+                key={itemIndex}
+              >
                 <div className="item-block-head">
+                  {canDragItem ? (
+                    <span
+                      className="item-drag-handle"
+                      draggable
+                      onDragStart={(e) => onItemDragStart(e, itemIndex)}
+                      onDragEnd={endItemDrag}
+                      title="按住拖动调整条目顺序"
+                    >
+                      <GripVertical size={13} />
+                    </span>
+                  ) : null}
                   <span className="item-badge">
                     {isSingle ? '内容' : `${itemIndex + 1}`}
                   </span>
@@ -351,6 +459,16 @@ export default function EditorPanel({
       const items = [...m.items]
       const [moved] = items.splice(itemIndex, 1)
       items.splice(target, 0, moved)
+      return { ...m, items }
+    }))
+
+  const reorderItems = (moduleId, from, to) =>
+    onModulesChange(modules.map((m) => {
+      if (m.id !== moduleId) return m
+      if (from === to || from < 0 || to < 0 || from >= m.items.length || to >= m.items.length) return m
+      const items = [...m.items]
+      const [moved] = items.splice(from, 1)
+      items.splice(to, 0, moved)
       return { ...m, items }
     }))
 
@@ -519,8 +637,8 @@ export default function EditorPanel({
           >
             <div className="editor-tip">
               {basicPinned
-                ? '拖拽手柄或使用 ↑↓ 按钮调整模块顺序；此模板中「基本信息」固定显示在侧栏/顶部'
-                : '拖拽手柄或使用 ↑↓ 按钮调整模块顺序，顺序将实时同步到右侧预览；点击眼睛图标可控制显隐'}
+                ? '拖拽手柄或使用 ↑↓ 按钮调整模块顺序；条目左侧手柄可拖动调整条目顺序；此模板中「基本信息」固定显示在侧栏/顶部'
+                : '拖拽手柄或使用 ↑↓ 按钮调整模块与条目顺序，顺序将实时同步到右侧预览；点击眼睛图标可控制显隐'}
             </div>
             <div className={`drop-indicator ${dropIndicator ? 'is-visible' : ''}`} style={dropIndicator ? { top: dropIndicator.top } : undefined} />
             {modules.map((m, index) => (
@@ -542,6 +660,7 @@ export default function EditorPanel({
                 onUpdateItem={patchItem}
                 onDeleteItem={deleteItem}
                 onMoveItem={moveItem}
+                onReorderItems={reorderItems}
                 onDeleteModule={deleteModule}
                 onSchemaChange={applySchema}
                 onResetSchema={resetSchema}
