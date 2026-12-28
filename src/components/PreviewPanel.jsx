@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ZoomIn, ZoomOut, Maximize2, FileCheck2 } from 'lucide-react'
 import ResumeSheet, { SheetPage, buildSheetModel } from './ResumeTemplates'
-import { measureSheet, paginateSheet } from '../utils/pagination'
+import { countFlowPages, markOversizedLeaves, syncSplitLeaves } from '../utils/pagination'
 import { FONT_OPTIONS, TEMPLATES, DEFAULT_CUSTOM_LAYOUT } from '../data/resumeData'
 
 const DENSITY = {
@@ -18,9 +18,10 @@ const SIZE = {
 
 export default function PreviewPanel({ resume }) {
   const [zoom, setZoom] = useState(0.9)
-  const [pages, setPages] = useState(null)
+  const [flowPages, setFlowPages] = useState(null)
   const stageRef = useRef(null)
   const measureRef = useRef(null)
+  const pagesRef = useRef(null)
   const { settings } = resume
 
   const fitWidth = () => {
@@ -77,15 +78,31 @@ export default function PreviewPanel({ resume }) {
 
   const model = useMemo(() => buildSheetModel(resume), [resume])
 
-  // 测量隐藏的连续版面，按 A4 高度分页（每次内容或样式变化后重排）
+  // 测量隐藏版面里每条流生成了多少列（每列一页），内容或样式变化后重排
   useLayoutEffect(() => {
     const root = measureRef.current
-    if (!root) return
-    const measured = measureSheet(root)
-    setPages(paginateSheet(measured, model))
+    if (!root) return undefined
+    let alive = true
+    const recount = () => {
+      if (!alive) return
+      // 超过一整页的单段标记为可在行间断开，避免被整体挪到下一页留下大块空白
+      for (let k = 0; k < 3; k++) {
+        if (!markOversizedLeaves(root)) break
+      }
+      setFlowPages(countFlowPages(root))
+    }
+    recount()
+    // 字体加载完成后行高/换行可能变化，补测一次
+    if (document.fonts?.ready) document.fonts.ready.then(recount)
+    return () => { alive = false }
   }, [resume, model, styleVars])
 
-  const pageCount = pages?.length || 0
+  // 页面渲染完成后，把测量层的超长段落标记同步到各页副本
+  useLayoutEffect(() => {
+    syncSplitLeaves(measureRef.current, pagesRef.current)
+  }, [flowPages, resume, model, styleVars])
+
+  const pageCount = flowPages ? Math.max(1, ...flowPages) : 0
 
   return (
     <main className="preview-panel no-print">
@@ -120,14 +137,14 @@ export default function PreviewPanel({ resume }) {
           </div>
         </div>
 
-        {pages && (
-          <div className="pages" style={styleVars}>
-            {pages.map((page, i) => (
+        {flowPages && (
+          <div className="pages" style={styleVars} ref={pagesRef}>
+            {Array.from({ length: pageCount }, (_, i) => (
               <div className="page-wrap" key={i}>
                 <div className="sheet-frame" style={{ zoom }}>
-                  <SheetPage model={model} flows={page.flows} overflow={page.overflow} />
+                  <SheetPage model={model} pageIndex={i} flowPages={flowPages} />
                 </div>
-                <div className="page-label">第 {i + 1} / {pages.length} 页</div>
+                <div className="page-label">第 {i + 1} / {pageCount} 页</div>
               </div>
             ))}
           </div>

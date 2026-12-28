@@ -164,7 +164,7 @@ function parseTopLevelHtml(html) {
         if (node.textContent.trim()) out.push({ html: node.outerHTML })
         return
       }
-      lis.forEach((li) => out.push({ html: `<${tag}>${li.innerHTML}</${tag}>` }))
+      lis.forEach((li) => out.push({ html: `<${tag}>${li.outerHTML}</${tag}>` }))
       return
     }
     if (tag !== 'hr' && !node.textContent.trim()) return
@@ -218,22 +218,46 @@ function buildEntryItem(module, item, variant) {
     const nameField = schema.find((f) => f.key === 'name' && isPlainField(f)) ||
       schema.find((f) => isPlainField(f) && f.type !== 'select' && f.type !== 'date') || null
     const shortFields = schema.filter((f) => f !== nameField && isPlainField(f))
-    const bodyFields = schema.filter((f) => f.type === 'richtext' || f.type === 'tags')
-    const row = (
-      <div className="r-skill-row" data-part key="skill-row">
-        {nameField && (
-          <span className="r-skill-name">{plainText(item[nameField.key]) || '未命名技能'}</span>
-        )}
-        {shortFields.map((f) => {
-          const text = plainText(item[f.key])
-          return text ? <span className="r-skill-level" key={f.key}>{text}</span> : null
-        })}
-        {bodyFields.map((f) => f.type === 'richtext'
-          ? <RichBlock key={f.key} value={item[f.key]} className="r-skill-detail" list={Boolean(f.list)} />
-          : <TagsLine key={f.key} value={item[f.key]} />)}
-      </div>
-    )
-    return { wrapperClass: 'r-skill-item', head: null, parts: [row] }
+    const tagFields = schema.filter((f) => f.type === 'tags')
+    const bodyFields = schema.filter((f) => f.type === 'richtext')
+    // 短的单行技能说明保持与名称/等级同行；多段/多行/较长的说明拆成独立段落，便于跨页续排
+    const isInline = (f) => {
+      const v = item[f.key]
+      if (!v) return true
+      if (htmlToPlain(v).length > 48) return false
+      if (!hasRichMarkup(v)) return true
+      const blocks = (String(v).match(/<(?:p|div|li|br)\b/gi) || []).length
+      return blocks <= 1
+    }
+    const inlineFields = bodyFields.filter(isInline)
+    const blockFields = bodyFields.filter((f) => !isInline(f))
+    const parts = []
+    // 名称/等级/标签/短说明放在一个不换行的行内，正文详情拆成独立段落
+    if (nameField || shortFields.length || tagFields.length || inlineFields.length) {
+      parts.push(
+        <div className="r-skill-row" data-part key="skill-row">
+          {nameField && (
+            <span className="r-skill-name">{plainText(item[nameField.key]) || '未命名技能'}</span>
+          )}
+          {shortFields.map((f) => {
+            const text = plainText(item[f.key])
+            return text ? <span className="r-skill-level" key={f.key}>{text}</span> : null
+          })}
+          {tagFields.map((f) => <TagsLine key={f.key} value={item[f.key]} />)}
+          {inlineFields.map((f) => (
+            <RichBlock key={f.key} value={item[f.key]} className="r-skill-detail" list={Boolean(f.list)} />
+          ))}
+        </div>,
+      )
+    }
+    blockFields.forEach((f) => {
+      parts.push(...richAtoms(item[f.key], {
+        className: 'r-skill-detail',
+        list: Boolean(f.list),
+        keyPrefix: `skill:${f.key}`,
+      }))
+    })
+    return { wrapperClass: 'r-skill-item', head: null, parts }
   }
 
   const primaryKey = (PRIMARY_KEYS[type] || []).find((k) =>
@@ -455,18 +479,6 @@ function renderItemFull(item) {
   )
 }
 
-function renderItemFragment(f) {
-  return (
-    <div
-      key={f.key}
-      className={`${f.wrapperClass}${f.cont ? ' r-item-cont' : ''}`}
-    >
-      {f.showHead && f.head}
-      {f.parts}
-    </div>
-  )
-}
-
 function renderSectionBlock(block) {
   return (
     <section
@@ -483,54 +495,45 @@ function renderBlocks(blocks) {
   return blocks.map((b) => (b.type === 'atom' ? b.node : renderSectionBlock(b)))
 }
 
-function renderFragments(fragments) {
-  return fragments.map((f, i) => {
-    if (f.kind === 'atom') return <Fragment key={`a${i}`}>{f.node}</Fragment>
-    return (
-      <section
-        key={`s${i}`}
-        className={`r-section r-section--${f.variant} ${f.compact ? 'is-compact' : ''} ${f.showTitle ? '' : 'r-section--cont'}`}
-      >
-        {f.showTitle && <h2 className="r-section-title">{f.title}</h2>}
-        <div className="r-section-body">{f.items.map(renderItemFragment)}</div>
-      </section>
-    )
-  })
+// 把一条版面流渲染成「视口 + 多列流」：容器高度固定为一页，内容超过一页时
+// 浏览器自动在右侧生成溢出列，每一列就是一页；用 translateX(-页号 * 100%) 显示对应列。
+function FlowColumns({ flow, pageIndex = 0, empty = false }) {
+  const style = pageIndex ? { transform: `translateX(-${pageIndex * 100}%)` } : undefined
+  const body = (
+    <div className="pg-viewport">
+      <div className="pg-flow" style={style}>
+        {empty ? null : renderBlocks(flow.blocks)}
+      </div>
+    </div>
+  )
+  if (!flow.wrap) return body
+  const Tag = flow.wrap.tag
+  return <Tag className={flow.wrap.className}>{body}</Tag>
 }
 
-// 完整连续渲染：仅用于隐藏测量，不直接展示
+// 完整连续渲染：固定页高 + 多列流，用于隐藏测量每一条流一共分了多少页
 export default function ResumeSheet({ resume }) {
   const model = buildSheetModel(resume)
-  const singleFlow = !model.flows[0].wrap
   return (
-    <div
-      className={model.sheetClass}
-      {...model.sheetAttrs}
-      {...(singleFlow ? { 'data-flow': model.flows[0].key } : {})}
-    >
-      {model.flows.map((flow) => {
-        const content = renderBlocks(flow.blocks)
-        if (!flow.wrap) return <Fragment key={flow.key}>{content}</Fragment>
-        const Tag = flow.wrap.tag
-        return (
-          <Tag key={flow.key} className={flow.wrap.className} data-flow={flow.key}>
-            {content}
-          </Tag>
-        )
-      })}
+    <div className={`${model.sheetClass} is-measure`} {...model.sheetAttrs}>
+      {model.flows.map((flow) => (
+        <Fragment key={flow.key}><FlowColumns flow={flow} /></Fragment>
+      ))}
     </div>
   )
 }
 
-// 单页渲染：按分页结果渲染某一页的内容片段
-export function SheetPage({ model, flows, overflow = false }) {
+// 单页渲染：展示某一条流分页后的第 pageIndex 列
+export function SheetPage({ model, pageIndex = 0, flowPages = [] }) {
   return (
-    <div className={`${model.sheetClass} is-page ${overflow ? 'is-overflow' : ''}`} {...model.sheetAttrs}>
+    <div className={`${model.sheetClass} is-page`} {...model.sheetAttrs}>
       {model.flows.map((flow, fi) => {
-        const content = renderFragments(flows[fi] || [])
-        if (!flow.wrap) return <Fragment key={flow.key}>{content}</Fragment>
-        const Tag = flow.wrap.tag
-        return <Tag key={flow.key} className={flow.wrap.className}>{content}</Tag>
+        const empty = pageIndex >= (flowPages[fi] ?? 1)
+        return (
+          <Fragment key={flow.key}>
+            <FlowColumns flow={flow} pageIndex={pageIndex} empty={empty} />
+          </Fragment>
+        )
       })}
     </div>
   )

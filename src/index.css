@@ -820,7 +820,7 @@ select.field-input { cursor: pointer; }
   font-variant-numeric: tabular-nums;
 }
 .sheet-frame {
-  width: 794px;
+  width: 210mm;
   flex-shrink: 0;
   box-shadow: 0 4px 24px rgba(15, 23, 42, 0.12), 0 1px 3px rgba(15, 23, 42, 0.06);
   border-radius: 2px;
@@ -833,8 +833,8 @@ select.field-input { cursor: pointer; }
 
 /* ============ 简历纸张通用 ============ */
 .sheet {
-  width: 794px;
-  min-height: 1123px;
+  width: 210mm;
+  min-height: 297mm;
   background: #fff;
   color: #1f2937;
   font-family: var(--r-font-family);
@@ -845,11 +845,32 @@ select.field-input { cursor: pointer; }
   print-color-adjust: exact;
 }
 .sheet h1, .sheet h2, .sheet p, .sheet ul { margin: 0; }
-/* 分页后的单页：固定为 A4 尺寸，内容已由分页算法装入，不会溢出 */
-.sheet.is-page { height: 1123px; min-height: 0; overflow: hidden; }
-.sheet.is-page.is-overflow { height: auto; min-height: 1123px; overflow: visible; }
+/* 分页后的单页 / 测量层：固定 A4 尺寸，内容交给浏览器多列排版自动分页 */
+.sheet.is-page, .sheet.is-measure {
+  width: 210mm;
+  height: 297mm;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.sheet.is-page.sheet--sidebar, .sheet.is-page.sheet--custom-2col,
+.sheet.is-measure.sheet--sidebar, .sheet.is-measure.sheet--custom-2col {
+  flex-direction: row;
+}
+/* 每条版面流的单页视口：固定一页高度，超出部分生成右侧溢出列，每列即一页 */
+.pg-viewport {
+  flex: 1; min-height: 0; width: 100%;
+  overflow: hidden; position: relative;
+}
+.pg-flow {
+  width: 100%; height: 100%;
+  column-count: 1; column-gap: 0; column-fill: auto;
+}
+.r-sidebar, .r-sidebar-main, .c-zone {
+  display: flex; flex-direction: column; min-height: 0;
+}
 .sheet.is-page .r-section:last-child { margin-bottom: 0; }
-.r-section--cont > .r-section-body { margin-top: 0; }
 .r-name { font-size: var(--r-name-size); font-weight: 700; line-height: 1.2; letter-spacing: 1px; }
 
 .r-section { margin-bottom: var(--r-section-gap); }
@@ -860,9 +881,9 @@ select.field-input { cursor: pointer; }
   break-after: avoid;
 }
 .r-section-body { margin-top: 9px; }
-.r-entry { margin-bottom: var(--r-item-gap); break-inside: avoid; }
+.r-entry { margin-bottom: var(--r-item-gap); break-inside: auto; }
 .r-entry:last-child { margin-bottom: 0; }
-.r-entry-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.r-entry-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; break-inside: avoid; break-after: avoid; }
 .r-entry-titles { min-width: 0; display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
 .r-entry-title { font-size: calc(var(--r-font-size) + 1.5px); font-weight: 700; color: #111827; }
 .r-entry-subtitle { font-size: var(--r-font-size); color: #4b5563; }
@@ -875,7 +896,7 @@ select.field-input { cursor: pointer; }
   display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 9px;
   margin-bottom: 0; break-inside: avoid;
 }
-.r-skill-item { margin-bottom: 6px; break-inside: avoid; }
+.r-skill-item { margin-bottom: 6px; break-inside: auto; }
 .r-skill-item:last-child { margin-bottom: 0; }
 .r-skill-name { font-weight: 700; color: #111827; }
 .r-skill-level {
@@ -986,7 +1007,7 @@ select.field-input { cursor: pointer; }
 .r-section--sidebar {
   margin-top: 20px; padding-top: 14px;
   border-top: 1px solid rgba(255,255,255,0.25);
-  break-inside: avoid;
+  break-inside: auto;
 }
 .r-section--sidebar .r-section-title {
   color: #fff; font-size: calc(var(--r-section-size) - 1px);
@@ -1291,6 +1312,38 @@ select.field-input { cursor: pointer; }
 .r-part.r-rich > ul, .r-part.r-rich > ol { margin-top: 0; }
 .r-part.r-tags { margin-top: 0; }
 
+/* ============ 流式分页（CSS 多列）断页规则 ============
+   由浏览器排版引擎在列（页面）之间断页：
+   - 章节标题、条目头部跟随后面的正文，不孤留页尾；
+   - 段落 / 列表项尽量整段不拆；仅当单段本身超过一整页时才会在行间拆分；
+   - 条目、章节本身允许跨页续排，不再整块搬到下一页。 */
+.r-section-title { break-after: avoid; break-inside: avoid; }
+.r-entry-head { break-inside: avoid; break-after: avoid; }
+.r-skill-row { break-inside: avoid; break-after: avoid; }
+.r-tags { break-inside: avoid; }
+.r-part { break-inside: auto; }
+.r-part > p,
+.r-part > div,
+.r-part > blockquote,
+.r-part > ul > li > p,
+.r-part > ol > li > p,
+.r-part > ul > li > div,
+.r-part > ol > li > div,
+.r-part > ul > li > blockquote,
+.r-part > ol > li > blockquote,
+.r-part.r-bullets > li,
+.r-part > ul > li > ul > li,
+.r-part > ol > li > ul > li,
+.r-part > ul > li > ol > li,
+.r-part > ol > li > ol > li { break-inside: avoid; }
+.r-part:not(:has(*)) { break-inside: avoid; }
+.r-part > ul > li:not(:has(p, div, ul, ol, blockquote)),
+.r-part > ol > li:not(:has(p, div, ul, ol, blockquote)) { break-inside: avoid; }
+/* 技能条目：名称行与正文详情之间的间距 */
+.r-skill-item > .r-skill-row + .r-part { margin-top: 4px; }
+/* 单段本身超过一整页时由 JS 标记，允许在行间断开 */
+.is-split { break-inside: auto !important; }
+
 /* ============ 提示条 ============ */
 .toast {
   position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%);
@@ -1327,7 +1380,7 @@ select.field-input { cursor: pointer; }
     overflow: visible !important;
   }
   .pages { display: block !important; width: auto !important; gap: 0 !important; }
-  .page-wrap { display: block !important; gap: 0 !important; break-after: page; }
+  .page-wrap { display: block !important; gap: 0 !important; break-after: page; height: 296.8mm; overflow: hidden; }
   .page-wrap:last-child { break-after: auto; }
   .page-label { display: none !important; }
   .sheet-frame {
@@ -1336,23 +1389,16 @@ select.field-input { cursor: pointer; }
     margin: 0 !important;
     box-shadow: none !important;
     border-radius: 0 !important;
-    overflow: visible !important;
+    overflow: hidden !important;
   }
-  /* 打印时每页严格对应一张 A4，分页与预览完全一致 */
+  /* 打印时每页严格对应一张 A4，与预览的多列分页完全一致（同宽同高，不重排） */
   .sheet.is-page {
     width: 210mm !important;
-    height: 296.8mm !important;
+    height: 297mm !important;
     min-height: 0 !important;
     overflow: hidden !important;
     break-inside: avoid;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
-  .sheet.is-page.is-overflow {
-    height: auto !important;
-    min-height: 296.8mm !important;
-    overflow: visible !important;
-  }
-  .r-entry { break-inside: avoid; }
-  .r-section-title, .r-section--sidebar .r-section-title { break-after: avoid; }
 }
