@@ -19,6 +19,19 @@ npm run dev
 - **实时预览**：A4 纸张实时渲染、缩放与适应窗口宽度
 - **导出与备份**：点击「导出 PDF」调用浏览器打印另存为 PDF（A4 无边距，自定义 CSS 同步生效）；「备份 / 导入」支持 JSON 文件往返；编辑内容与样式方案自动保存到 localStorage
 
+## 部署到 GitHub Pages
+
+项目已配置 `base: './'`（资源相对路径，适配任意仓库子路径）以及 `.github/workflows/deploy.yml` 自动部署工作流：
+
+1. 在 GitHub 新建仓库（例如 `supercv`），不要勾选初始化 README
+2. 本地关联并推送：
+   ```bash
+   git remote add origin https://github.com/<用户名>/<仓库名>.git
+   git push -u origin main
+   ```
+3. 在仓库 **Settings → Pages → Build and deployment** 中，Source 选择 **GitHub Actions**
+4. 推送后约 1~2 分钟，访问 `https://<用户名>.github.io/<仓库名>/` 即可打开
+
 ## 目录结构
 
 ```
