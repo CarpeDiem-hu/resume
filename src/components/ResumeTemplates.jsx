@@ -1,6 +1,6 @@
 import { Phone, Mail, MapPin, Link2 } from 'lucide-react'
 import { DEFAULT_CUSTOM_LAYOUT, itemSchemaFor, normalizeTags } from '../data/resumeData'
-import { hasRichMarkup, sanitizeHtml } from '../utils/richText'
+import { hasRichMarkup, htmlToPlain, sanitizeHtml } from '../utils/richText'
 
 const PRIMARY_KEYS = {
   education: ['school'],
@@ -10,7 +10,15 @@ const PRIMARY_KEYS = {
   custom: ['title'],
 }
 const DATE_KEYS = new Set(['startDate', 'endDate', 'date'])
-const plainText = (v) => (Array.isArray(v) ? v.join('、') : String(v ?? '').trim())
+// 标题/副标题等纯文本位置：若值里带有富文本 HTML，先转为纯文本，避免把 <p> 标签原样显示
+const plainText = (v) => {
+  const raw = Array.isArray(v) ? v.join('、') : String(v ?? '')
+  if (!raw.trim()) return ''
+  return hasRichMarkup(raw) ? htmlToPlain(raw) : raw.trim()
+}
+
+// 只适合放在标题/日期等纯文本位置的字段（富文本与标签字段由正文区域单独渲染）
+const isPlainField = (f) => f.type !== 'richtext' && f.type !== 'tags'
 
 function TagsLine({ value }) {
   const tags = normalizeTags(value)
@@ -155,13 +163,15 @@ function Entry({ module, item, variant }) {
   }
 
   if (type === 'skill') {
-    const nameField = schema.find((f) => f.key === 'name') ||
-      schema.find((f) => f.type !== 'richtext' && f.type !== 'tags') || schema[0]
-    const shortFields = schema.filter((f) => f !== nameField && f.type !== 'richtext' && f.type !== 'tags')
+    const nameField = schema.find((f) => f.key === 'name' && isPlainField(f)) ||
+      schema.find((f) => isPlainField(f) && f.type !== 'select' && f.type !== 'date') || null
+    const shortFields = schema.filter((f) => f !== nameField && isPlainField(f))
     const bodyFields = schema.filter((f) => f.type === 'richtext' || f.type === 'tags')
     return (
       <div className="r-skill-row">
-        <span className="r-skill-name">{plainText(item[nameField?.key]) || '未命名技能'}</span>
+        {nameField && (
+          <span className="r-skill-name">{plainText(item[nameField.key]) || '未命名技能'}</span>
+        )}
         {shortFields.map((f) => {
           const text = plainText(item[f.key])
           return text ? <span className="r-skill-level" key={f.key}>{text}</span> : null
@@ -173,11 +183,12 @@ function Entry({ module, item, variant }) {
     )
   }
 
-  const primaryKey = (PRIMARY_KEYS[type] || []).find((k) => schema.some((f) => f.key === k)) ||
-    schema.find((f) => f.type !== 'richtext' && f.type !== 'tags' && !DATE_KEYS.has(f.key))?.key
-  const dateFields = schema.filter((f) => f.type === 'date' || DATE_KEYS.has(f.key))
+  const primaryKey = (PRIMARY_KEYS[type] || []).find((k) =>
+    schema.some((f) => f.key === k && isPlainField(f))) ||
+    schema.find((f) => isPlainField(f) && !DATE_KEYS.has(f.key))?.key
+  const dateFields = schema.filter((f) => isPlainField(f) && (f.type === 'date' || DATE_KEYS.has(f.key)))
   const subtitleFields = schema.filter((f) =>
-    f.key !== primaryKey && !dateFields.includes(f) && f.type !== 'richtext' && f.type !== 'tags')
+    f.key !== primaryKey && !dateFields.includes(f) && isPlainField(f))
   const bodyFields = schema.filter((f) => f.type === 'richtext' || f.type === 'tags')
 
   const title = plainText(item[primaryKey])
