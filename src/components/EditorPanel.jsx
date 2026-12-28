@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   GripVertical, Eye, EyeOff, ChevronDown, ChevronUp, Plus, Trash2,
-  ArrowUp, ArrowDown, ArrowDownUp, Palette, ListChecks, X, WandSparkles, SlidersHorizontal, Calendar,
+  ArrowUp, ArrowDown, ArrowDownUp, Palette, ListChecks, X, WandSparkles, SlidersHorizontal, Calendar, Check,
 } from 'lucide-react'
 import {
   MODULE_META, defaultSchemaFor, itemSchemaFor,
@@ -161,7 +161,7 @@ function ModuleCard({
   module, index, total, dragId, overId, basicPinned,
   onDragStart, onDragEnter, onDragEnd, onDrop, onMoveModule,
   onUpdate, onAddItem, onUpdateItem, onDeleteItem, onMoveItem, onDeleteModule,
-  onReorderItems, onSchemaChange, onResetSchema,
+  onReorderItems, onSortItems, onSchemaChange, onResetSchema,
 }) {
   const [collapsed, setCollapsed] = useState(false)
   const [schemaOpen, setSchemaOpen] = useState(null)
@@ -171,12 +171,17 @@ function ModuleCard({
   const bodyRef = useRef(null)
   const itemFlipRef = useRef(null)
   const [sortOpen, setSortOpen] = useState(false)
+  const [sortDraft, setSortDraft] = useState(null) // 排序弹层中的草稿顺序（元素为条目原始索引）
   const [sortDrag, setSortDrag] = useState(null)
   const [sortDropAt, setSortDropAt] = useState(null)
   const sortDragRef = useRef(null)
   const sortListRef = useRef(null)
   const sortPopRef = useRef(null)
   const sortBtnRef = useRef(null)
+  const sortHoverTimer = useRef(null)
+  const sortCloseTimer = useRef(null)
+  const sortClosedAt = useRef(0)
+  const [sortUp, setSortUp] = useState(false)
   const meta = MODULE_META[module.type]
   const isSingle = Boolean(meta.single)
   const pinned = basicPinned && module.type === 'basic'
@@ -258,21 +263,82 @@ function ModuleCard({
     onReorderItems(module.id, from, to)
   }
 
-  // ---- 模块头部「排序」弹层 ----
+  // ---- 模块头部「排序」弹层：悬停/点击弹出，拖动调整草稿顺序，保存后生效 ----
   const sortKeys = buildItemKeys(module.items)
-  useFlipReorder(sortListRef, sortOpen ? sortKeys.join('|') : '', 'data-sort-id')
+  const draftOrder = sortDraft || module.items.map((_, i) => i)
+  useFlipReorder(sortListRef, sortOpen ? draftOrder.map((i) => sortKeys[i]).join('|') : '', 'data-sort-id')
+
+  useEffect(() => {
+    if (sortOpen && sortDraft && sortDraft.length !== module.items.length) {
+      setSortDraft(module.items.map((_, i) => i))
+    }
+  }, [sortOpen, sortDraft, module.items.length])
+
+  const clearSortTimers = () => {
+    clearTimeout(sortHoverTimer.current)
+    clearTimeout(sortCloseTimer.current)
+  }
+
+  const endSortDrag = () => {
+    sortDragRef.current = null
+    setSortDrag(null)
+    setSortDropAt(null)
+  }
+
+  const openSort = () => {
+    clearSortTimers()
+    setSortUp(false)
+    setSortDraft((prev) => (prev && prev.length === module.items.length ? prev : module.items.map((_, i) => i)))
+    setSortDropAt(null)
+    setSortOpen(true)
+  }
+
+  const closeSort = () => {
+    clearSortTimers()
+    sortClosedAt.current = Date.now()
+    endSortDrag()
+    setSortOpen(false)
+    setSortDraft(null)
+  }
+
+  const hoverOpenSort = () => {
+    clearTimeout(sortCloseTimer.current)
+    clearTimeout(sortHoverTimer.current)
+    if (sortOpen || Date.now() - sortClosedAt.current < 350) return
+    sortHoverTimer.current = setTimeout(() => openSort(), 140)
+  }
+
+  const hoverKeepSort = () => {
+    clearTimeout(sortCloseTimer.current)
+    clearTimeout(sortHoverTimer.current)
+  }
+
+  const hoverLeaveSort = () => {
+    clearTimeout(sortHoverTimer.current)
+    if (sortDragRef.current !== null) return
+    sortCloseTimer.current = setTimeout(() => {
+      endSortDrag()
+      setSortOpen(false)
+      setSortDraft(null)
+    }, 220)
+  }
 
   useEffect(() => {
     if (!sortOpen) return undefined
-    // 弹层靠近视口底部时自动滚动到可见区域
+    // 弹层下方空间不足时自动向上弹出，避免被滚动区域底部裁切
     const raf = requestAnimationFrame(() => {
-      sortPopRef.current?.scrollIntoView({ block: 'nearest' })
+      const pop = sortPopRef.current
+      const scroller = pop?.closest('.editor-scroll')
+      if (!pop || !scroller) return
+      const pr = pop.getBoundingClientRect()
+      const sr = scroller.getBoundingClientRect()
+      if (pr.bottom > sr.bottom - 8 && pr.top - sr.top > sr.bottom - pr.bottom) setSortUp(true)
     })
     const onDown = (e) => {
       if (sortPopRef.current?.contains(e.target) || sortBtnRef.current?.contains(e.target)) return
-      setSortOpen(false)
+      closeSort()
     }
-    const onKey = (e) => { if (e.key === 'Escape') setSortOpen(false) }
+    const onKey = (e) => { if (e.key === 'Escape') closeSort() }
     document.addEventListener('mousedown', onDown)
     document.addEventListener('keydown', onKey)
     return () => {
@@ -282,18 +348,12 @@ function ModuleCard({
     }
   }, [sortOpen])
 
-  const endSortDrag = () => {
-    sortDragRef.current = null
-    setSortDrag(null)
-    setSortDropAt(null)
-  }
-
-  const onSortDragStart = (e, idx) => {
-    sortDragRef.current = idx
-    setSortDrag(idx)
+  const onSortDragStart = (e, pos) => {
+    sortDragRef.current = pos
+    setSortDrag(pos)
     setSortDropAt(null)
     e.dataTransfer.effectAllowed = 'move'
-    e.dataTransfer.setData('text/plain', `sort:${idx}`)
+    e.dataTransfer.setData('text/plain', `sort:${pos}`)
     e.stopPropagation()
   }
 
@@ -317,22 +377,34 @@ function ModuleCard({
     e.stopPropagation()
     const from = sortDragRef.current
     const at = sortDropAt
-    const body = bodyRef.current
     endSortDrag()
     if (from == null || at == null) return
     const to = at > from ? at - 1 : at
-    if (to === from || to < 0 || to >= module.items.length) return
-    // 让下方条目列表也平滑过渡到新顺序
-    if (body) {
-      const oldTops = [...body.querySelectorAll('.item-block')].map((n) => n.getBoundingClientRect().top)
-      const order = module.items.map((_, i) => i)
-      const [movedIdx] = order.splice(from, 1)
-      order.splice(to, 0, movedIdx)
-      const flipMap = new Map()
-      order.forEach((oldIdx, newIdx) => flipMap.set(newIdx, oldTops[oldIdx]))
-      itemFlipRef.current = flipMap
+    if (to === from || to < 0 || to >= draftOrder.length) return
+    // 只更新草稿顺序，点击「保存」后才真正应用
+    setSortDraft((prev) => {
+      const next = [...(prev || module.items.map((_, i) => i))]
+      const [moved] = next.splice(from, 1)
+      next.splice(to, 0, moved)
+      return next
+    })
+  }
+
+  const saveSort = () => {
+    const order = sortDraft || module.items.map((_, i) => i)
+    const changed = order.some((oldIdx, newIdx) => oldIdx !== newIdx)
+    const body = bodyRef.current
+    if (changed) {
+      // 让下方条目列表平滑过渡到新顺序
+      if (body) {
+        const oldTops = [...body.querySelectorAll('.item-block')].map((n) => n.getBoundingClientRect().top)
+        const flipMap = new Map()
+        order.forEach((oldIdx, newIdx) => flipMap.set(newIdx, oldTops[oldIdx]))
+        itemFlipRef.current = flipMap
+      }
+      onSortItems(module.id, order)
     }
-    onReorderItems(module.id, from, to)
+    closeSort()
   }
 
   return (
@@ -394,11 +466,10 @@ function ModuleCard({
             <button
               ref={sortBtnRef}
               className={`icon-btn sort-toggle-btn ${sortOpen ? 'is-active' : ''}`}
-              onClick={() => {
-                endSortDrag()
-                setSortOpen((v) => !v)
-              }}
-              title="调整条目顺序"
+              onMouseEnter={hoverOpenSort}
+              onMouseLeave={hoverLeaveSort}
+              onClick={() => (sortOpen ? closeSort() : openSort())}
+              title="鼠标悬停或点击，调整条目顺序"
               aria-label="调整条目顺序"
             >
               <ArrowDownUp size={15} />
@@ -416,8 +487,7 @@ function ModuleCard({
           <button
             className="icon-btn"
             onClick={() => {
-              setSortOpen(false)
-              endSortDrag()
+              closeSort()
               setCollapsed((v) => !v)
             }}
             title={collapsed ? '展开模块' : '收起模块'}
@@ -429,13 +499,15 @@ function ModuleCard({
 
       {sortOpen && (
         <div
-          className="item-sort-pop"
+          className={`item-sort-pop ${sortUp ? 'is-up' : ''}`}
           ref={sortPopRef}
+          onMouseEnter={hoverKeepSort}
+          onMouseLeave={hoverLeaveSort}
           onMouseDown={(e) => e.stopPropagation()}
         >
           <div className="item-sort-head">
             <span>{module.title}排序</span>
-            <button className="icon-btn tiny" onClick={() => setSortOpen(false)} title="关闭">
+            <button className="icon-btn tiny" onClick={closeSort} title="关闭（不保存）">
               <X size={12} />
             </button>
           </div>
@@ -451,23 +523,33 @@ function ModuleCard({
             }}
             onDrop={onSortDrop}
           >
-            {module.items.map((item, i) => (
-              <div
-                key={sortKeys[i]}
-                data-sort-id={sortKeys[i]}
-                className={`item-sort-row ${sortDrag === i ? 'is-dragging' : ''} ${sortDropAt === i ? 'is-drop-before' : ''} ${sortDropAt === module.items.length && i === module.items.length - 1 ? 'is-drop-after' : ''}`}
-                draggable
-                onDragStart={(e) => onSortDragStart(e, i)}
-                onDragEnd={endSortDrag}
-                title="按住拖动调整顺序"
-              >
-                <span className="item-sort-grip"><GripVertical size={14} /></span>
-                <span className="item-sort-index">{i + 1}</span>
-                <span className="item-sort-label">{itemSortLabel(item, i)}</span>
-              </div>
-            ))}
+            {draftOrder.map((origIdx, pos) => {
+              const item = module.items[origIdx]
+              if (!item) return null
+              return (
+                <div
+                  key={sortKeys[origIdx]}
+                  data-sort-id={sortKeys[origIdx]}
+                  className={`item-sort-row ${sortDrag === pos ? 'is-dragging' : ''} ${sortDropAt === pos ? 'is-drop-before' : ''} ${sortDropAt === draftOrder.length && pos === draftOrder.length - 1 ? 'is-drop-after' : ''}`}
+                  draggable
+                  onDragStart={(e) => onSortDragStart(e, pos)}
+                  onDragEnd={endSortDrag}
+                  title="按住拖动调整顺序"
+                >
+                  <span className="item-sort-grip"><GripVertical size={14} /></span>
+                  <span className="item-sort-index">{pos + 1}</span>
+                  <span className="item-sort-label">{itemSortLabel(item, origIdx)}</span>
+                </div>
+              )
+            })}
           </div>
-          <div className="item-sort-foot">按住条目上下拖动即可调整顺序</div>
+          <div className="item-sort-foot">
+            <span className="item-sort-hint">拖动条目调整顺序，点击保存后生效</span>
+            <div className="item-sort-actions">
+              <button className="sort-cancel-btn" onClick={closeSort}>取消</button>
+              <button className="sort-save-btn" onClick={saveSort}><Check size={12} /> 保存</button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -648,6 +730,16 @@ export default function EditorPanel({
       return { ...m, items }
     }))
 
+  // 按排序弹层保存的索引顺序重排条目
+  const sortItems = (moduleId, order) =>
+    onModulesChange(modules.map((m) => {
+      if (m.id !== moduleId) return m
+      if (!Array.isArray(order) || order.length !== m.items.length) return m
+      const items = order.map((i) => m.items[i]).filter(Boolean)
+      if (items.length !== m.items.length) return m
+      return { ...m, items }
+    }))
+
   const convertValue = (oldField, newField, raw) => {
     if (oldField && oldField.type === newField.type) return raw
     const plain = htmlToPlain(Array.isArray(raw) ? raw.join('、') : (raw ?? ''))
@@ -813,8 +905,8 @@ export default function EditorPanel({
           >
             <div className="editor-tip">
               {basicPinned
-                ? '拖拽手柄或使用 ↑↓ 按钮调整模块顺序；条目左侧手柄可拖动排序，也可点击模块右上角的排序按钮；此模板中「基本信息」固定显示在侧栏/顶部'
-                : '拖拽手柄或使用 ↑↓ 按钮调整模块与条目顺序，也可点击模块右上角的排序按钮；顺序实时同步到右侧预览，点击眼睛图标可控制显隐'}
+                ? '拖拽手柄或使用 ↑↓ 按钮调整模块顺序；条目左侧手柄可拖动排序，也可把鼠标移到模块右上角的排序按钮上，在弹出框中拖动并保存；此模板中「基本信息」固定显示在侧栏/顶部'
+                : '拖拽手柄或使用 ↑↓ 按钮调整模块与条目顺序，也可把鼠标移到模块右上角的排序按钮上，在弹出框中拖动并保存；顺序实时同步到右侧预览，点击眼睛图标可控制显隐'}
             </div>
             <div className={`drop-indicator ${dropIndicator ? 'is-visible' : ''}`} style={dropIndicator ? { top: dropIndicator.top } : undefined} />
             {modules.map((m, index) => (
@@ -837,6 +929,7 @@ export default function EditorPanel({
                 onDeleteItem={deleteItem}
                 onMoveItem={moveItem}
                 onReorderItems={reorderItems}
+                onSortItems={sortItems}
                 onDeleteModule={deleteModule}
                 onSchemaChange={applySchema}
                 onResetSchema={resetSchema}
