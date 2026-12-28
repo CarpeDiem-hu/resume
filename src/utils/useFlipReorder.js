@@ -1,21 +1,22 @@
 import { useLayoutEffect, useRef } from 'react'
 
 // FLIP 列表重排动画：记录上一次位置，在顺序变化后平滑过渡到新位置
-export function useFlipReorder(containerRef, key) {
+export function useFlipReorder(containerRef, key, attr = 'data-flip-id') {
   const prevTops = useRef(new Map())
   const timerRef = useRef(null)
 
   useLayoutEffect(() => {
     const container = containerRef.current
     if (!container) return
-    const nodes = container.querySelectorAll('[data-flip-id]')
+    const nodes = container.querySelectorAll(`[${attr}]`)
     const nextTops = new Map()
     const moves = []
 
     nodes.forEach((node) => {
       const top = node.getBoundingClientRect().top
-      nextTops.set(node.dataset.flipId, top)
-      const prev = prevTops.current.get(node.dataset.flipId)
+      const id = node.getAttribute(attr)
+      nextTops.set(id, top)
+      const prev = prevTops.current.get(id)
       if (prev !== undefined && Math.abs(prev - top) > 1) {
         moves.push({ node, delta: prev - top })
       }
@@ -46,5 +47,5 @@ export function useFlipReorder(containerRef, key) {
     })
 
     return () => cancelAnimationFrame(raf)
-  }, [containerRef, key])
+  }, [containerRef, key, attr])
 }

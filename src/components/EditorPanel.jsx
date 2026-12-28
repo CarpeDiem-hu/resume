@@ -1,7 +1,7 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   GripVertical, Eye, EyeOff, ChevronDown, ChevronUp, Plus, Trash2,
-  ArrowUp, ArrowDown, Palette, ListChecks, X, WandSparkles, SlidersHorizontal, Calendar,
+  ArrowUp, ArrowDown, ArrowDownUp, Palette, ListChecks, X, WandSparkles, SlidersHorizontal, Calendar,
 } from 'lucide-react'
 import {
   MODULE_META, defaultSchemaFor, itemSchemaFor,
@@ -17,6 +17,36 @@ import ItemSchemaPanel from './ItemSchemaPanel'
 
 let uid = 0
 const nextId = (prefix) => `${prefix}_${Date.now()}_${++uid}`
+
+const hashStr = (str) => {
+  let h = 5381
+  for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0
+  return (h >>> 0).toString(36)
+}
+
+// 为条目生成稳定的标识（用于排序弹层的 FLIP 动画），内容相同的条目用序号区分
+function buildItemKeys(items) {
+  const seen = new Map()
+  return items.map((item) => {
+    let base = ''
+    try { base = JSON.stringify(item) } catch { base = String(Math.random()) }
+    const n = seen.get(base) || 0
+    seen.set(base, n + 1)
+    return `it_${hashStr(base)}_${n}`
+  })
+}
+
+// 排序弹层中显示的条目标题：取条目中第一个非空文本（通常为公司/学校/项目名）
+function itemSortLabel(item, index) {
+  const val = Object.entries(item || {})
+    .filter(([k]) => k !== 'schema')
+    .map(([, v]) => {
+      if (Array.isArray(v)) return v.join('、')
+      return typeof v === 'string' ? htmlToPlain(v).split('\n')[0].trim() : ''
+    })
+    .find(Boolean)
+  return val || `未命名条目 ${index + 1}`
+}
 
 function TagsInput({ value, onChange, placeholder }) {
   const tags = normalizeTags(value)
@@ -140,6 +170,13 @@ function ModuleCard({
   const itemDragRef = useRef(null)
   const bodyRef = useRef(null)
   const itemFlipRef = useRef(null)
+  const [sortOpen, setSortOpen] = useState(false)
+  const [sortDrag, setSortDrag] = useState(null)
+  const [sortDropAt, setSortDropAt] = useState(null)
+  const sortDragRef = useRef(null)
+  const sortListRef = useRef(null)
+  const sortPopRef = useRef(null)
+  const sortBtnRef = useRef(null)
   const meta = MODULE_META[module.type]
   const isSingle = Boolean(meta.single)
   const pinned = basicPinned && module.type === 'basic'
@@ -221,10 +258,87 @@ function ModuleCard({
     onReorderItems(module.id, from, to)
   }
 
+  // ---- 模块头部「排序」弹层 ----
+  const sortKeys = buildItemKeys(module.items)
+  useFlipReorder(sortListRef, sortOpen ? sortKeys.join('|') : '', 'data-sort-id')
+
+  useEffect(() => {
+    if (!sortOpen) return undefined
+    // 弹层靠近视口底部时自动滚动到可见区域
+    const raf = requestAnimationFrame(() => {
+      sortPopRef.current?.scrollIntoView({ block: 'nearest' })
+    })
+    const onDown = (e) => {
+      if (sortPopRef.current?.contains(e.target) || sortBtnRef.current?.contains(e.target)) return
+      setSortOpen(false)
+    }
+    const onKey = (e) => { if (e.key === 'Escape') setSortOpen(false) }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      cancelAnimationFrame(raf)
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [sortOpen])
+
+  const endSortDrag = () => {
+    sortDragRef.current = null
+    setSortDrag(null)
+    setSortDropAt(null)
+  }
+
+  const onSortDragStart = (e, idx) => {
+    sortDragRef.current = idx
+    setSortDrag(idx)
+    setSortDropAt(null)
+    e.dataTransfer.effectAllowed = 'move'
+    e.dataTransfer.setData('text/plain', `sort:${idx}`)
+    e.stopPropagation()
+  }
+
+  const updateSortDropAt = (e) => {
+    const list = sortListRef.current
+    if (!list || sortDragRef.current === null) return
+    const rows = [...list.querySelectorAll('[data-sort-id]')]
+    let at = rows.length
+    for (let i = 0; i < rows.length; i++) {
+      const rect = rows[i].getBoundingClientRect()
+      if (e.clientY < rect.top + rect.height / 2) {
+        at = i
+        break
+      }
+    }
+    setSortDropAt((prev) => (prev === at ? prev : at))
+  }
+
+  const onSortDrop = (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    const from = sortDragRef.current
+    const at = sortDropAt
+    const body = bodyRef.current
+    endSortDrag()
+    if (from == null || at == null) return
+    const to = at > from ? at - 1 : at
+    if (to === from || to < 0 || to >= module.items.length) return
+    // 让下方条目列表也平滑过渡到新顺序
+    if (body) {
+      const oldTops = [...body.querySelectorAll('.item-block')].map((n) => n.getBoundingClientRect().top)
+      const order = module.items.map((_, i) => i)
+      const [movedIdx] = order.splice(from, 1)
+      order.splice(to, 0, movedIdx)
+      const flipMap = new Map()
+      order.forEach((oldIdx, newIdx) => flipMap.set(newIdx, oldTops[oldIdx]))
+      itemFlipRef.current = flipMap
+    }
+    onReorderItems(module.id, from, to)
+  }
+
   return (
     <div
       data-flip-id={module.id}
-      className={`module-card ${!module.visible ? 'is-hidden' : ''} ${dragId === module.id ? 'is-dragging' : ''} ${overId === module.id ? 'is-drag-over' : ''}`}
+      className={`module-card ${!module.visible ? 'is-hidden' : ''} ${dragId === module.id ? 'is-dragging' : ''} ${overId === module.id ? 'is-drag-over' : ''} ${sortOpen ? 'is-sort-open' : ''}`}
       onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move' }}
       onDragEnter={() => onDragEnter(module.id)}
       onDrop={(e) => onDrop(e, module.id)}
@@ -276,6 +390,20 @@ function ModuleCard({
           >
             {module.visible ? <Eye size={15} /> : <EyeOff size={15} />}
           </button>
+          {!isSingle && module.items.length > 1 && (
+            <button
+              ref={sortBtnRef}
+              className={`icon-btn sort-toggle-btn ${sortOpen ? 'is-active' : ''}`}
+              onClick={() => {
+                endSortDrag()
+                setSortOpen((v) => !v)
+              }}
+              title="调整条目顺序"
+              aria-label="调整条目顺序"
+            >
+              <ArrowDownUp size={15} />
+            </button>
+          )}
           {!['basic', 'summary'].includes(module.type) && (
             <button
               className="icon-btn danger-hover"
@@ -287,13 +415,61 @@ function ModuleCard({
           )}
           <button
             className="icon-btn"
-            onClick={() => setCollapsed((v) => !v)}
+            onClick={() => {
+              setSortOpen(false)
+              endSortDrag()
+              setCollapsed((v) => !v)
+            }}
             title={collapsed ? '展开模块' : '收起模块'}
           >
             {collapsed ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
           </button>
         </div>
       </div>
+
+      {sortOpen && (
+        <div
+          className="item-sort-pop"
+          ref={sortPopRef}
+          onMouseDown={(e) => e.stopPropagation()}
+        >
+          <div className="item-sort-head">
+            <span>{module.title}排序</span>
+            <button className="icon-btn tiny" onClick={() => setSortOpen(false)} title="关闭">
+              <X size={12} />
+            </button>
+          </div>
+          <div
+            className="item-sort-list"
+            ref={sortListRef}
+            onDragOver={(e) => {
+              if (sortDragRef.current === null) return
+              e.preventDefault()
+              e.stopPropagation()
+              e.dataTransfer.dropEffect = 'move'
+              updateSortDropAt(e)
+            }}
+            onDrop={onSortDrop}
+          >
+            {module.items.map((item, i) => (
+              <div
+                key={sortKeys[i]}
+                data-sort-id={sortKeys[i]}
+                className={`item-sort-row ${sortDrag === i ? 'is-dragging' : ''} ${sortDropAt === i ? 'is-drop-before' : ''} ${sortDropAt === module.items.length && i === module.items.length - 1 ? 'is-drop-after' : ''}`}
+                draggable
+                onDragStart={(e) => onSortDragStart(e, i)}
+                onDragEnd={endSortDrag}
+                title="按住拖动调整顺序"
+              >
+                <span className="item-sort-grip"><GripVertical size={14} /></span>
+                <span className="item-sort-index">{i + 1}</span>
+                <span className="item-sort-label">{itemSortLabel(item, i)}</span>
+              </div>
+            ))}
+          </div>
+          <div className="item-sort-foot">按住条目上下拖动即可调整顺序</div>
+        </div>
+      )}
 
       {!collapsed && (
         <div
@@ -637,8 +813,8 @@ export default function EditorPanel({
           >
             <div className="editor-tip">
               {basicPinned
-                ? '拖拽手柄或使用 ↑↓ 按钮调整模块顺序；条目左侧手柄可拖动调整条目顺序；此模板中「基本信息」固定显示在侧栏/顶部'
-                : '拖拽手柄或使用 ↑↓ 按钮调整模块与条目顺序，顺序将实时同步到右侧预览；点击眼睛图标可控制显隐'}
+                ? '拖拽手柄或使用 ↑↓ 按钮调整模块顺序；条目左侧手柄可拖动排序，也可点击模块右上角的排序按钮；此模板中「基本信息」固定显示在侧栏/顶部'
+                : '拖拽手柄或使用 ↑↓ 按钮调整模块与条目顺序，也可点击模块右上角的排序按钮；顺序实时同步到右侧预览，点击眼睛图标可控制显隐'}
             </div>
             <div className={`drop-indicator ${dropIndicator ? 'is-visible' : ''}`} style={dropIndicator ? { top: dropIndicator.top } : undefined} />
             {modules.map((m, index) => (

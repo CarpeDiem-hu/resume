@@ -237,6 +237,7 @@ button { cursor: pointer; }
 .module-list { display: flex; flex-direction: column; gap: 12px; position: relative; }
 
 .module-card {
+  position: relative;
   background: #fff;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -244,6 +245,8 @@ button { cursor: pointer; }
   transition: border-color 0.18s, box-shadow 0.18s, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s;
 }
 .module-card:hover { border-color: #cbd5e1; }
+.module-card.is-sort-open { overflow: visible; z-index: 30; }
+.module-card.is-sort-open .module-header { border-radius: 8px 8px 0 0; }
 .module-card.is-hidden { opacity: 0.58; }
 .module-card.is-dragging {
   opacity: 0.42; transform: scale(0.985);
@@ -300,6 +303,58 @@ button { cursor: pointer; }
 .icon-btn.muted { color: #cbd5e1; }
 .icon-btn.danger-hover:hover:not(:disabled) { background: #fef2f2; color: var(--danger); }
 .icon-btn.tiny { width: 22px; height: 22px; }
+.icon-btn.is-active { background: var(--brand-soft); color: var(--brand); }
+
+/* ---- 模块条目排序弹层 ---- */
+.item-sort-pop {
+  position: absolute; top: 46px; right: 10px; z-index: 40; width: 258px;
+  scroll-margin: 16px;
+  background: #fff; border: 1px solid #dbe4f0; border-radius: 10px;
+  box-shadow: 0 14px 32px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.06);
+  padding: 10px 10px 8px;
+  animation: sort-pop-in 0.16s ease-out;
+}
+@keyframes sort-pop-in {
+  from { opacity: 0; transform: translateY(-5px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+.item-sort-head {
+  display: flex; align-items: center; justify-content: space-between;
+  font-size: 12.5px; font-weight: 700; color: #1f2937;
+  margin-bottom: 8px; padding: 0 2px 0 4px;
+}
+.item-sort-list { display: flex; flex-direction: column; gap: 4px; }
+.item-sort-row {
+  position: relative;
+  display: flex; align-items: center; gap: 7px;
+  padding: 7px 8px; border-radius: 6px;
+  background: #f8fafc; border: 1px solid transparent;
+  cursor: grab; user-select: none;
+  font-size: 12px; color: #334155;
+  transition: background 0.15s, border-color 0.15s, opacity 0.15s, box-shadow 0.15s;
+}
+.item-sort-row:hover { background: #f1f5ff; border-color: #dbe4ff; }
+.item-sort-row:active { cursor: grabbing; }
+.item-sort-row.is-dragging {
+  opacity: 0.45; background: #fff; border-color: var(--brand);
+  box-shadow: 0 4px 10px rgba(37, 99, 235, 0.14);
+}
+.item-sort-row.is-drop-before::before,
+.item-sort-row.is-drop-after::after {
+  content: ''; position: absolute; left: 2px; right: 2px; height: 2px;
+  background: var(--brand); border-radius: 2px;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15);
+}
+.item-sort-row.is-drop-before::before { top: -3px; }
+.item-sort-row.is-drop-after::after { bottom: -3px; }
+.item-sort-grip { color: #94a3b8; display: grid; place-items: center; flex-shrink: 0; }
+.item-sort-index {
+  width: 16px; height: 16px; border-radius: 4px; flex-shrink: 0;
+  background: #e0e7ff; color: #4f46e5; font-size: 10px; font-weight: 700;
+  display: grid; place-items: center;
+}
+.item-sort-label { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.item-sort-foot { margin-top: 7px; font-size: 10px; color: #94a3b8; text-align: center; }
 
 .module-body { padding: 12px; }
 .item-block {
