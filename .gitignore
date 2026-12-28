@@ -25,4 +25,5 @@ dist-ssr
 
 # WorkBuddy project data
 .workbuddy/
+.cdp-profile/
 

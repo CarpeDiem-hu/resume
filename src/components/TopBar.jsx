@@ -1,7 +1,10 @@
 import { useRef } from 'react'
-import { FileText, Upload, Download, RotateCcw, Printer, Check, CloudOff } from 'lucide-react'
+import { FileText, Upload, Download, RotateCcw, Printer, Check, CloudOff, Layers } from 'lucide-react'
 
-export default function TopBar({ title, onTitleChange, onImportFile, onExport, onReset, onPrint, saved }) {
+export default function TopBar({
+  title, onTitleChange, onImportFile, onExport, onReset, onPrint, saved,
+  resumeCount = 1, onOpenManager,
+}) {
   const fileRef = useRef(null)
 
   return (
@@ -14,6 +17,11 @@ export default function TopBar({ title, onTitleChange, onImportFile, onExport, o
             <span className="brand-sub">在线简历编辑器</span>
           </div>
         </div>
+        <span className="topbar-divider" />
+        <button className="btn btn-resumes" onClick={onOpenManager} title="管理多份简历">
+          <Layers size={15} /> 我的简历
+          <span className="resume-count">{resumeCount}</span>
+        </button>
         <span className="topbar-divider" />
         <div className="doc-title-wrap">
           <input
@@ -43,13 +51,13 @@ export default function TopBar({ title, onTitleChange, onImportFile, onExport, o
             e.target.value = ''
           }}
         />
-        <button className="btn btn-ghost" onClick={() => fileRef.current?.click()} title="从 JSON 文件恢复简历">
+        <button className="btn btn-ghost" onClick={() => fileRef.current?.click()} title="导入 JSON 并新增为独立简历">
           <Upload size={15} /> 导入
         </button>
-        <button className="btn btn-ghost" onClick={onExport} title="备份简历数据为 JSON 文件">
+        <button className="btn btn-ghost" onClick={onExport} title="备份全部简历为 JSON 文件">
           <Download size={15} /> 备份
         </button>
-        <button className="btn btn-ghost" onClick={onReset} title="恢复为内置示例简历">
+        <button className="btn btn-ghost" onClick={onReset} title="将当前简历恢复为内置示例">
           <RotateCcw size={15} /> 重置
         </button>
         <span className="topbar-divider" />

@@ -1,6 +1,7 @@
 // 简历数据模型、字段定义、示例数据与本地持久化
 
-export const STORAGE_KEY = 'supercv_resume_v1'
+export const STORAGE_KEY = 'supercv_resume_v1' // 旧版单份简历存储（仅用于迁移）
+export const COLLECTION_KEY = 'supercv_resumes_v2' // 多份简历集合存储
 
 export const TEMPLATES = [
   { id: 'classic', name: '经典单栏', desc: '清爽专业 · 适用性最广' },
@@ -326,50 +327,127 @@ export function normalizeResume(parsed) {
   }
 }
 
-export function loadResume() {
-  const params = new URLSearchParams(window.location.search)
-  const templateParam = params.get('template')
-  const overrideTemplate = (data) => {
-    const overrides = {}
-    for (const [key, defaultValue] of Object.entries(DEFAULT_CUSTOM_LAYOUT)) {
-      const raw = params.get(key)
-      if (raw === null) continue
-      overrides[key] = typeof defaultValue === 'number' ? Number(raw) : raw
-    }
-    if (templateParam && TEMPLATES.some((t) => t.id === templateParam)) {
-      return {
-        ...data,
-        settings: {
-          ...data.settings,
-          template: templateParam,
-          customLayout: { ...data.settings.customLayout, ...overrides },
-        },
-      }
-    }
-    return Object.keys(overrides).length
-      ? { ...data, settings: { ...data.settings, customLayout: { ...data.settings.customLayout, ...overrides } } }
-      : data
+export function createId() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
   }
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return overrideTemplate(createSampleResume())
-    const parsed = JSON.parse(raw)
-    if (!parsed || !Array.isArray(parsed.modules) || !parsed.settings) {
-      return overrideTemplate(createSampleResume())
-    }
-    return overrideTemplate(normalizeResume(parsed))
-  } catch {
-    return overrideTemplate(createSampleResume())
+  return `r_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
+}
+
+export function makeResumeRecord(resume, id = createId()) {
+  return {
+    ...normalizeResume(resume),
+    id,
+    updatedAt: resume.updatedAt || Date.now(),
   }
 }
 
-export function saveResume(resume) {
+export function createBlankResume(title = '未命名简历') {
+  const sample = createSampleResume()
+  const types = ['basic', 'summary', 'work', 'project', 'education', 'skill', 'certificate']
+  return {
+    title,
+    modules: types.map((type) => ({
+      id: `mod_${type}_${Math.random().toString(36).slice(2, 7)}`,
+      type,
+      title: MODULE_META[type].title,
+      visible: true,
+      items: [createEmptyItem(type)],
+    })),
+    settings: { ...sample.settings },
+    stylePresets: [],
+  }
+}
+
+function applyUrlOverrides(collection) {
+  const params = new URLSearchParams(window.location.search)
+  const templateParam = params.get('template')
+  const overrides = {}
+  for (const [key, defaultValue] of Object.entries(DEFAULT_CUSTOM_LAYOUT)) {
+    const raw = params.get(key)
+    if (raw === null) continue
+    overrides[key] = typeof defaultValue === 'number' ? Number(raw) : raw
+  }
+  if (!templateParam && !Object.keys(overrides).length) return collection
+  return {
+    ...collection,
+    resumes: collection.resumes.map((r) => {
+      if (r.id !== collection.activeId) return r
+      const settings = { ...r.settings }
+      if (templateParam && TEMPLATES.some((t) => t.id === templateParam)) {
+        settings.template = templateParam
+      }
+      if (Object.keys(overrides).length) {
+        settings.customLayout = { ...settings.customLayout, ...overrides }
+      }
+      return { ...r, settings }
+    }),
+  }
+}
+
+export function loadResumeCollection() {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(resume))
+    const raw = localStorage.getItem(COLLECTION_KEY)
+    if (raw) {
+      const parsed = JSON.parse(raw)
+      if (parsed && Array.isArray(parsed.resumes) && parsed.resumes.length) {
+        const resumes = parsed.resumes
+          .filter((r) => r && Array.isArray(r.modules) && r.modules.every((m) => m && Array.isArray(m.items)))
+          .map((r) => makeResumeRecord(r, r.id || createId()))
+        if (resumes.length) {
+          const activeId = resumes.some((r) => r.id === parsed.activeId) ? parsed.activeId : resumes[0].id
+          return applyUrlOverrides({ activeId, resumes })
+        }
+      }
+    }
+    // 兼容旧版单份简历数据，自动迁移到多份集合
+    const legacy = localStorage.getItem(STORAGE_KEY)
+    if (legacy) {
+      const parsed = JSON.parse(legacy)
+      if (parsed && Array.isArray(parsed.modules)) {
+        const record = makeResumeRecord(parsed)
+        const collection = { activeId: record.id, resumes: [record] }
+        saveResumeCollection(collection)
+        return applyUrlOverrides(collection)
+      }
+    }
+  } catch {
+    // 存储损坏时回退到示例简历
+  }
+  const record = makeResumeRecord(createSampleResume())
+  const collection = { activeId: record.id, resumes: [record] }
+  saveResumeCollection(collection)
+  return applyUrlOverrides(collection)
+}
+
+export function saveResumeCollection(collection) {
+  try {
+    localStorage.setItem(COLLECTION_KEY, JSON.stringify(collection))
     return true
   } catch {
     return false
   }
+}
+
+export function loadResume() {
+  const { resumes, activeId } = loadResumeCollection()
+  return resumes.find((r) => r.id === activeId) || resumes[0]
+}
+
+export function parseImportedResumes(text) {
+  const parsed = JSON.parse(text)
+  const list = Array.isArray(parsed)
+    ? parsed
+    : parsed && Array.isArray(parsed.resumes)
+      ? parsed.resumes
+      : parsed && Array.isArray(parsed.modules)
+        ? [parsed]
+        : null
+  if (!list || !list.length) throw new Error('没有可导入的简历数据')
+  if (!list.every((r) => r && Array.isArray(r.modules) && r.modules.every((m) => m && Array.isArray(m.items)))) {
+    throw new Error('简历数据格式不正确')
+  }
+  return list.map((r) => makeResumeRecord(r))
 }
 
 export function downloadResumeJson(resume) {
@@ -378,6 +456,23 @@ export function downloadResumeJson(resume) {
   const a = document.createElement('a')
   a.href = url
   a.download = `${(resume.title || '我的简历').replace(/[\\/:*?"<>|]/g, '_')}.json`
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
+export function downloadAllResumesJson(collection) {
+  const payload = {
+    app: 'supercv',
+    version: 2,
+    exportedAt: new Date().toISOString(),
+    resumes: collection.resumes,
+  }
+  const date = new Date().toISOString().slice(0, 10)
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `简历备份_${date}.json`
   a.click()
   URL.revokeObjectURL(url)
 }
