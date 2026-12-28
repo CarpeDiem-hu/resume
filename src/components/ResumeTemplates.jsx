@@ -228,8 +228,14 @@ export function CustomSheet({ resume }) {
   if (!twoColumns) {
     return (
       <div className={`sheet sheet--custom ${headerVisible ? '' : 'has-no-header'}`} {...attrs}>
-        {headerVisible && <BasicView basic={basic} variant={layout.headerStyle} />}
-        <CustomZone modules={visible} basic={basic} isSide={false} headerStyle={layout.headerStyle} />
+        {visible.map((m) => {
+          if (m.type === 'basic') {
+            return headerVisible
+              ? <BasicView key={m.id} basic={basic} variant={layout.headerStyle} />
+              : <BasicAsSection key={m.id} basic={basic} />
+          }
+          return <Section key={m.id} module={m} variant="custom-main" />
+        })}
       </div>
     )
   }
@@ -290,9 +296,10 @@ export default function ResumeSheet({ resume }) {
 
   return (
     <div className={`sheet sheet--${variant}`}>
-      <BasicView basic={basic} variant={variant} />
-      {visible.filter((m) => m.type !== 'basic').map((m) => (
-        <Section key={m.id} module={m} variant={variant} />
+      {visible.map((m) => (
+        m.type === 'basic'
+          ? <BasicView key={m.id} basic={basic} variant={variant} />
+          : <Section key={m.id} module={m} variant={variant} />
       ))}
     </div>
   )

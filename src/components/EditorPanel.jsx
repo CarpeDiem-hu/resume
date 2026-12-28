@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import {
   GripVertical, Eye, EyeOff, ChevronDown, ChevronUp, Plus, Trash2,
   ArrowUp, ArrowDown, Palette, ListChecks, X, WandSparkles,
@@ -36,31 +36,38 @@ function Field({ field, value, onChange }) {
 }
 
 function ModuleCard({
-  module, dragId, overId,
-  onDragStart, onDragEnter, onDragEnd, onDrop,
+  module, index, total, dragId, overId, basicPinned,
+  onDragStart, onDragEnter, onDragEnd, onDrop, onMoveModule,
   onUpdate, onAddItem, onUpdateItem, onDeleteItem, onMoveItem, onDeleteModule,
 }) {
   const [collapsed, setCollapsed] = useState(false)
   const meta = MODULE_META[module.type]
   const isSingle = Boolean(meta.single)
+  const pinned = basicPinned && module.type === 'basic'
 
   return (
     <div
       className={`module-card ${!module.visible ? 'is-hidden' : ''} ${dragId === module.id ? 'is-dragging' : ''} ${overId === module.id ? 'is-drag-over' : ''}`}
-      onDragOver={(e) => e.preventDefault()}
+      onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move' }}
       onDragEnter={() => onDragEnter(module.id)}
-      onDrop={(e) => { e.preventDefault(); onDrop(module.id) }}
+      onDrop={(e) => onDrop(e, module.id)}
     >
       <div className="module-header">
-        <span
-          className="drag-handle"
-          draggable
-          onDragStart={(e) => onDragStart(e, module.id)}
-          onDragEnd={onDragEnd}
-          title="拖拽调整模块顺序"
-        >
-          <GripVertical size={16} />
-        </span>
+        {pinned ? (
+          <span className="drag-handle is-locked" title="此模板中基本信息固定在顶部/侧栏，不可拖动">
+            <GripVertical size={16} />
+          </span>
+        ) : (
+          <span
+            className="drag-handle"
+            draggable
+            onDragStart={(e) => onDragStart(e, module.id)}
+            onDragEnd={onDragEnd}
+            title="拖拽调整模块顺序"
+          >
+            <GripVertical size={16} />
+          </span>
+        )}
         <span className="module-icon-wrap"><ModuleIcon type={module.type} size={15} /></span>
         <input
           className="module-title-input"
@@ -69,6 +76,22 @@ function ModuleCard({
           aria-label="模块标题"
         />
         <div className="module-header-actions">
+          {!pinned && (
+            <>
+              <button
+                className="icon-btn tiny"
+                disabled={index === 0}
+                onClick={() => onMoveModule(module.id, -1)}
+                title="上移模块"
+              ><ArrowUp size={13} /></button>
+              <button
+                className="icon-btn tiny"
+                disabled={index === total - 1}
+                onClick={() => onMoveModule(module.id, 1)}
+                title="下移模块"
+              ><ArrowDown size={13} /></button>
+            </>
+          )}
           <button
             className={`icon-btn ${!module.visible ? 'muted' : ''}`}
             onClick={() => onUpdate(module.id, { visible: !module.visible })}
@@ -160,9 +183,13 @@ export default function EditorPanel({
   })
   const [dragId, setDragId] = useState(null)
   const [overId, setOverId] = useState(null)
+  const dragIdRef = useRef(null)
   const [addMenuOpen, setAddMenuOpen] = useState(false)
 
   const modules = resume.modules
+  const settings = resume.settings || {}
+  const basicPinned = settings.template === 'sidebar' ||
+    (settings.template === 'custom' && settings.customLayout?.columns === 2)
 
   const patchModule = (id, patch) =>
     onModulesChange(modules.map((m) => (m.id === id ? { ...m, ...patch } : m)))
@@ -216,18 +243,39 @@ export default function EditorPanel({
     setAddMenuOpen(false)
   }
 
+  const moveModule = (id, delta) => {
+    const from = modules.findIndex((m) => m.id === id)
+    const to = from + delta
+    if (from === -1 || to < 0 || to >= modules.length) return
+    const next = [...modules]
+    const [moved] = next.splice(from, 1)
+    next.splice(to, 0, moved)
+    onModulesChange(next)
+  }
+
   const onDragStart = (e, id) => {
+    dragIdRef.current = id
     setDragId(id)
     e.dataTransfer.effectAllowed = 'move'
     e.dataTransfer.setData('text/plain', id)
   }
   const onDragEnter = (id) => {
-    if (dragId && dragId !== id) setOverId(id)
+    if ((dragIdRef.current || dragId) && dragId !== id) setOverId(id)
   }
-  const onDragEnd = () => { setDragId(null); setOverId(null) }
-  const onDrop = (targetId) => {
-    if (!dragId || dragId === targetId) { onDragEnd(); return }
-    const from = modules.findIndex((m) => m.id === dragId)
+  const onDragEnd = () => {
+    dragIdRef.current = null
+    setDragId(null)
+    setOverId(null)
+  }
+  const onDrop = (e, targetId) => {
+    e.preventDefault()
+    const sourceId = e.dataTransfer.getData('text/plain') || dragIdRef.current || dragId
+    if (!sourceId || sourceId === targetId) { onDragEnd(); return }
+    if (sourceId === modules.find((m) => m.type === 'basic')?.id && basicPinned) {
+      onDragEnd()
+      return
+    }
+    const from = modules.findIndex((m) => m.id === sourceId)
     const to = modules.findIndex((m) => m.id === targetId)
     if (from === -1 || to === -1) { onDragEnd(); return }
     const next = [...modules]
@@ -264,17 +312,25 @@ export default function EditorPanel({
           <StylePanel settings={resume.settings} onChange={onSettingsChange} onOpenBuilder={() => setTab('custom')} />
         ) : (
           <div className="module-list">
-            <div className="editor-tip">拖拽左侧手柄可调整模块顺序，点击眼睛图标控制是否显示在简历中</div>
-            {modules.map((m) => (
+            <div className="editor-tip">
+              {basicPinned
+                ? '拖拽手柄或使用 ↑↓ 按钮调整模块顺序；此模板中「基本信息」固定显示在侧栏/顶部'
+                : '拖拽手柄或使用 ↑↓ 按钮调整模块顺序，顺序将实时同步到右侧预览；点击眼睛图标可控制显隐'}
+            </div>
+            {modules.map((m, index) => (
               <ModuleCard
                 key={m.id}
                 module={m}
+                index={index}
+                total={modules.length}
                 dragId={dragId}
                 overId={overId}
+                basicPinned={basicPinned}
                 onDragStart={onDragStart}
                 onDragEnter={onDragEnter}
                 onDragEnd={onDragEnd}
                 onDrop={onDrop}
+                onMoveModule={moveModule}
                 onUpdate={patchModule}
                 onAddItem={addItem}
                 onUpdateItem={patchItem}

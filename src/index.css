@@ -260,6 +260,7 @@ button { cursor: pointer; }
   width: 22px; height: 28px; color: #b6c0ce; cursor: grab; flex-shrink: 0;
 }
 .drag-handle:active { cursor: grabbing; }
+.drag-handle.is-locked { cursor: not-allowed; opacity: 0.4; }
 .module-icon-wrap {
   width: 24px; height: 24px; border-radius: 6px;
   background: var(--brand-soft); color: var(--brand);

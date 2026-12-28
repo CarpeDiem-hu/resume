@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import {
   Columns2, Square, GripVertical, Eye, ArrowUp, ArrowDown, Plus,
   Trash2, Copy, Check, RotateCcw, Code2, BookmarkPlus, Sparkles, X,
@@ -71,6 +71,7 @@ export default function CustomTemplatePanel({
   const layout = { ...DEFAULT_CUSTOM_LAYOUT, ...(settings.customLayout || {}) }
   const isCustom = settings.template === 'custom'
   const [dragId, setDragId] = useState(null)
+  const dragIdRef = useRef(null)
   const [dragOverZone, setDragOverZone] = useState(null)
   const [presetName, setPresetName] = useState('')
   const [cssOpen, setCssOpen] = useState(false)
@@ -146,11 +147,16 @@ export default function CustomTemplatePanel({
   }
 
   const dragStart = (e, id) => {
+    dragIdRef.current = id
     setDragId(id)
     e.dataTransfer.effectAllowed = 'move'
     e.dataTransfer.setData('text/plain', id)
   }
-  const dragEnd = () => { setDragId(null); setDragOverZone(null) }
+  const dragEnd = () => {
+    dragIdRef.current = null
+    setDragId(null)
+    setDragOverZone(null)
+  }
 
   const renderZone = (zoneKey, label) => {
     const zoneModules = modules.filter((m) => m.visible && placementKey(m) === zoneKey &&
@@ -158,11 +164,12 @@ export default function CustomTemplatePanel({
     return (
       <div
         className={`zone-drop ${dragOverZone === zoneKey ? 'is-over' : ''}`}
-        onDragOver={(e) => { e.preventDefault(); setDragOverZone(zoneKey) }}
+        onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; setDragOverZone(zoneKey) }}
         onDragLeave={() => setDragOverZone(null)}
         onDrop={(e) => {
           e.preventDefault()
-          if (dragId) assignZone(dragId, zoneKey)
+          const sourceId = e.dataTransfer.getData('text/plain') || dragIdRef.current || dragId
+          if (sourceId) assignZone(sourceId, zoneKey)
           dragEnd()
         }}
       >
