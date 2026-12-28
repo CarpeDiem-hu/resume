@@ -873,8 +873,10 @@ select.field-input { cursor: pointer; }
 .r-summary { color: #374151; text-align: justify; }
 .r-skill-row {
   display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 9px;
-  margin-bottom: 6px; break-inside: avoid;
+  margin-bottom: 0; break-inside: avoid;
 }
+.r-skill-item { margin-bottom: 6px; break-inside: avoid; }
+.r-skill-item:last-child { margin-bottom: 0; }
 .r-skill-name { font-weight: 700; color: #111827; }
 .r-skill-level {
   font-size: calc(var(--r-font-size) - 2px); padding: 0 6px; border-radius: 3px;
@@ -1273,6 +1275,21 @@ select.field-input { cursor: pointer; }
 .sheet--custom[data-sidebar-bg="dark"] .c-zone--side .r-rich li::marker { color: rgba(255, 255, 255, 0.75); }
 .sheet--custom[data-sidebar-bg="accent"] .c-zone--side .r-rich li::before,
 .sheet--custom[data-sidebar-bg="dark"] .c-zone--side .r-rich li::before { background: rgba(255, 255, 255, 0.75); color: rgba(255, 255, 255, 0.75); }
+
+/* ============ 分页原子段落 ============
+   条目内每个段落/列表项独立成块（data-part），分页时只在段落之间断页，
+   段落本身不拆开；这里统一段落间距，保持与整段渲染一致的视觉节奏 */
+.r-entry > .r-part { margin-top: 0; }
+.r-entry > .r-part + .r-part { margin-top: 2.5px; }
+.r-entry > .r-entry-head + .r-part.r-bullets { margin-top: 5px; }
+.r-entry > .r-entry-head + .r-part.r-entry-rich { margin-top: 3px; }
+.r-entry > .r-entry-head + .r-part.r-tags { margin-top: 5px; }
+.r-summary-item > .r-part { margin-top: 0; }
+.r-summary-item > .r-part + .r-part { margin-top: 2.5px; }
+.r-part.r-bullets li { margin-bottom: 0; }
+.r-part.r-rich > p, .r-part.r-rich > div { margin-bottom: 0; }
+.r-part.r-rich > ul, .r-part.r-rich > ol { margin-top: 0; }
+.r-part.r-tags { margin-top: 0; }
 
 /* ============ 提示条 ============ */
 .toast {

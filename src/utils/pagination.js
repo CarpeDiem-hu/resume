@@ -3,7 +3,7 @@
 export const A4_PAGE = { width: 794, height: 1123, safety: 2 }
 
 // 测量隐藏的连续版面：每个 [data-flow] 是一条独立纵向流（单栏、双栏的左右两栏）
-// 返回每条流的可用高度 capacity 与块的高度信息
+// 章节内的每个条目拆成「头部 head」+「若干原子段落 parts」，便于在段落之间断页
 export function measureSheet(root) {
   if (!root) return []
   const flows = [...root.querySelectorAll('[data-flow]')]
@@ -25,19 +25,40 @@ export function measureSheet(root) {
         const bodyEl = child.querySelector(':scope > .r-section-body')
         const itemEls = bodyEl ? [...bodyEl.children] : []
         const titleRect = titleEl ? rectOf(titleEl) : null
+        let prevBottom = null
+
         const items = itemEls.map((el, i) => {
           const r = rectOf(el)
-          const prev = i > 0 ? rectOf(itemEls[i - 1]) : null
-          return { h: r.height, gapBefore: prev ? Math.max(0, r.top - prev.bottom) : 0 }
+          const headEl = el.querySelector(':scope > [data-head]')
+          const headRect = headEl ? rectOf(headEl) : null
+          const partEls = [...el.querySelectorAll(':scope > [data-part]')]
+          let partPrevBottom = headRect ? headRect.bottom : r.top
+          const parts = partEls.map((pel) => {
+            const pr = rectOf(pel)
+            const gapBefore = Math.max(0, pr.top - partPrevBottom)
+            partPrevBottom = pr.bottom
+            return { h: pr.height, gapBefore }
+          })
+          const contentBottom = partEls.length
+            ? partPrevBottom
+            : (headRect ? headRect.bottom : r.bottom)
+          const gapBefore = i === 0 ? 0 : Math.max(0, r.top - prevBottom)
+          prevBottom = contentBottom
+          return {
+            headH: headRect ? headRect.height : 0,
+            parts,
+            h: contentBottom - r.top,
+            gapBefore,
+          }
         })
-        const lastBottom = itemEls.length
-          ? rectOf(itemEls[itemEls.length - 1]).bottom
-          : rect.bottom
+
+        const firstItemTop = itemEls.length ? rectOf(itemEls[0]).top : null
+        const lastBottom = itemEls.length ? prevBottom : rect.bottom
         return {
           type: 'section',
           titleH: titleRect ? titleRect.height : 0,
-          titleGap: titleRect && itemEls.length
-            ? Math.max(0, rectOf(itemEls[0]).top - titleRect.bottom)
+          titleGap: titleRect && firstItemTop != null
+            ? Math.max(0, firstItemTop - titleRect.bottom)
             : 0,
           items,
           gapAfter: nextTop != null ? Math.max(0, nextTop - lastBottom) : 0,
@@ -55,7 +76,8 @@ export function measureSheet(root) {
 }
 
 // 把一条流切成一页页片段
-// 规则：整条条目尽量不拆；标题不单独留在页尾；放不下时换页，必要时把章节按条目拆分续排
+// 规则：段落（富文本的顶层 <p>/<li> 等）本身不拆开；条目放不下时在段落之间断页，
+// 标题与条目头部跟随首段留在当前页，后续段落顺延到下一页（续页不重复标题与条目头部）。
 function paginateFlow(flow, modelBlocks) {
   const capacity = flow.capacity
   const pages = []
@@ -71,6 +93,47 @@ function paginateFlow(flow, modelBlocks) {
     y = 0
     pendingGap = 0
     overflow = false
+  }
+
+  // 同一页上同一章节的多个条目合并进同一个 section 片段，避免重复章节间距
+  const addSectionItem = (mb, showTitle, itemFrag) => {
+    const last = cur[cur.length - 1]
+    if (last && last.kind === 'section' && last.sectionKey === mb.key) {
+      last.items.push(itemFrag)
+      return
+    }
+    cur.push({
+      kind: 'section',
+      sectionKey: mb.key,
+      variant: mb.variant,
+      compact: mb.compact,
+      title: mb.title,
+      showTitle,
+      items: [itemFrag],
+    })
+  }
+
+  const makeItemFrag = (mbItem, from, to, showHead, cont) => ({
+    kind: 'item',
+    key: `${mbItem.key}#${from}-${to}`,
+    wrapperClass: mbItem.wrapperClass,
+    head: mbItem.head,
+    parts: mbItem.parts.slice(from, to),
+    showHead,
+    cont,
+  })
+
+  // 续排时页首段落不保留段前间距
+  const partGap = (p, j, startPart, isCont) =>
+    ((isCont && j === startPart) ? 0 : p.gapBefore)
+
+  const costFrom = (it, startPart, isCont) => {
+    let h = 0
+    for (let j = startPart; j < it.parts.length; j++) {
+      const p = it.parts[j]
+      h += partGap(p, j, startPart, isCont) + p.h
+    }
+    return h
   }
 
   for (let bi = 0; bi < modelBlocks.length; bi++) {
@@ -94,7 +157,7 @@ function paginateFlow(flow, modelBlocks) {
       if (y > capacity) overflow = true
       pendingGap = m.gapAfter
       cur.push({
-        kind: 'section', variant: mb.variant, compact: mb.compact,
+        kind: 'section', sectionKey: mb.key, variant: mb.variant, compact: mb.compact,
         title: mb.title, showTitle: true, items: [],
       })
       continue
@@ -102,40 +165,104 @@ function paginateFlow(flow, modelBlocks) {
 
     let i = 0
     let first = true
-    while (i < m.items.length) {
-      const showTitle = first
-      const titleCost = showTitle ? m.titleH + m.titleGap : 0
-      const firstH = m.items[i].h
+    let startPart = 0
 
-      // 标题 + 首个条目放不下当前页剩余空间时换页
-      if (cur.length && y + pendingGap + titleCost + firstH > capacity) {
-        flush()
+    while (i < m.items.length) {
+      const it = m.items[i]
+      const mbItem = mb.items[i]
+      const isCont = startPart > 0
+      const showTitle = first && !isCont
+      const titleCost = showTitle ? m.titleH + m.titleGap : 0
+      const leadGap = cur.length ? (first ? pendingGap : it.gapBefore) : 0
+      const avail = capacity - (cur.length ? y + leadGap : 0)
+      const headCost = isCont ? 0 : it.headH
+      const wholeCost = titleCost + headCost + costFrom(it, startPart, isCont)
+
+      // 情况 1：整条（或剩余段落）能放进当前页
+      if (wholeCost <= avail) {
+        y += leadGap + wholeCost
+        if (y > capacity) overflow = true
+        addSectionItem(mb, showTitle, makeItemFrag(mbItem, startPart, it.parts.length, !isCont, isCont))
+        const isLast = i === m.items.length - 1
+        pendingGap = isLast ? m.gapAfter : 0
+        i++
+        startPart = 0
+        first = false
         continue
       }
 
-      const frag = {
-        kind: 'section', variant: mb.variant, compact: mb.compact,
-        title: mb.title, showTitle, items: [],
+      // 情况 2：当前页已有内容且放不下整条 → 尝试按段落拆分
+      if (cur.length > 0) {
+        const firstCost = startPart < it.parts.length
+          ? partGap(it.parts[startPart], startPart, startPart, isCont) + it.parts[startPart].h
+          : Infinity
+        if (titleCost + headCost + firstCost > avail) {
+          // 连标题/头部 + 第一段都放不下 → 整条换到下一页
+          flush()
+          continue
+        }
+        let used = titleCost + headCost
+        let j = startPart
+        while (j < it.parts.length) {
+          const c = partGap(it.parts[j], j, startPart, isCont) + it.parts[j].h
+          if (used + c > avail) break
+          used += c
+          j++
+        }
+        y += leadGap + used
+        addSectionItem(mb, showTitle, makeItemFrag(mbItem, startPart, j, !isCont, isCont))
+        first = false
+        if (j < it.parts.length) {
+          startPart = j
+          flush()
+        } else {
+          const isLast = i === m.items.length - 1
+          pendingGap = isLast ? m.gapAfter : 0
+          i++
+          startPart = 0
+        }
+        continue
       }
-      let fragH = titleCost
 
-      while (i < m.items.length) {
-        const it = m.items[i]
-        const need = (frag.items.length ? it.gapBefore : 0) + it.h
-        const pageGap = cur.length ? pendingGap : 0
-        if (frag.items.length && y + pageGap + fragH + need > capacity) break
-        fragH += need
-        frag.items.push(mb.items[i])
-        i++
+      // 情况 3：当前页为空仍放不下整条 → 按段落尽量填充；单段本身超过整页时允许溢出
+      if (startPart < it.parts.length) {
+        let used = titleCost + headCost
+        let j = startPart
+        while (j < it.parts.length) {
+          const c = partGap(it.parts[j], j, startPart, isCont) + it.parts[j].h
+          if (used + c > capacity) break
+          used += c
+          j++
+        }
+        if (j === startPart) {
+          used += partGap(it.parts[startPart], startPart, startPart, isCont) + it.parts[startPart].h
+          j = startPart + 1
+          overflow = true
+        }
+        y = used
+        addSectionItem(mb, showTitle, makeItemFrag(mbItem, startPart, j, !isCont, isCont))
+        first = false
+        if (j < it.parts.length) {
+          startPart = j
+          flush()
+        } else {
+          const isLast = i === m.items.length - 1
+          pendingGap = isLast ? m.gapAfter : 0
+          i++
+          startPart = 0
+        }
+        continue
       }
 
-      const isLast = i >= m.items.length
-      y += (cur.length ? pendingGap : 0) + fragH
-      if (y > capacity) overflow = true
+      // 只有头部、没有正文段落且单页都放不下
+      y = titleCost + headCost
+      overflow = true
+      addSectionItem(mb, showTitle, makeItemFrag(mbItem, 0, 0, !isCont, isCont))
+      const isLast = i === m.items.length - 1
       pendingGap = isLast ? m.gapAfter : 0
-      cur.push(frag)
+      i++
+      startPart = 0
       first = false
-      if (!isLast) flush()
     }
   }
 

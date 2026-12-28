@@ -1,7 +1,7 @@
 import { Fragment } from 'react'
 import { Phone, Mail, MapPin, Link2 } from 'lucide-react'
 import { DEFAULT_CUSTOM_LAYOUT, itemSchemaFor, normalizeTags } from '../data/resumeData'
-import { hasRichMarkup, htmlToPlain, sanitizeHtml } from '../utils/richText'
+import { escapeHtml, hasRichMarkup, htmlToPlain, sanitizeHtml } from '../utils/richText'
 
 const PRIMARY_KEYS = {
   education: ['school'],
@@ -144,23 +144,74 @@ function BasicView({ basic, variant = 'classic' }) {
   )
 }
 
-function Entry({ module, item, variant }) {
+// 把富文本按顶层块拆成「段落 / 列表项」原子，分页时只在原子之间断页，段落本身不拆开
+function parseTopLevelHtml(html) {
+  if (typeof document === 'undefined') return [{ html }]
+  const tpl = document.createElement('template')
+  tpl.innerHTML = html
+  const out = []
+  Array.from(tpl.content.childNodes).forEach((node) => {
+    if (node.nodeType === 3) {
+      const text = node.textContent.trim()
+      if (text) out.push({ html: escapeHtml(text) })
+      return
+    }
+    if (node.nodeType !== 1) return
+    const tag = node.tagName.toLowerCase()
+    if (tag === 'ul' || tag === 'ol') {
+      const lis = Array.from(node.children).filter((c) => c.tagName.toLowerCase() === 'li')
+      if (!lis.length) {
+        if (node.textContent.trim()) out.push({ html: node.outerHTML })
+        return
+      }
+      lis.forEach((li) => out.push({ html: `<${tag}>${li.innerHTML}</${tag}>` }))
+      return
+    }
+    if (tag !== 'hr' && !node.textContent.trim()) return
+    out.push({ html: node.outerHTML })
+  })
+  return out
+}
+
+// 把一个富文本字段渲染成若干独立的「原子段落」节点（每个都带 data-part 供测量）
+function richAtoms(value, { className = '', list = true, keyPrefix = 'p' } = {}) {
+  if (!value) return []
+  if (!hasRichMarkup(value)) {
+    if (list) {
+      return splitLines(value).map((line, i) => (
+        <ul className={`r-bullets ${className} r-part`} data-part key={`${keyPrefix}:${i}`}>
+          <li>{line}</li>
+        </ul>
+      ))
+    }
+    const text = String(value).trim()
+    return text
+      ? [<div className={`r-rich ${className} r-part`} data-part key={`${keyPrefix}:0`}>{text}</div>]
+      : []
+  }
+  const html = sanitizeHtml(value)
+  return parseTopLevelHtml(html).map((chunk, i) => (
+    <div
+      className={`r-rich ${className} r-part`}
+      data-part
+      key={`${keyPrefix}:${i}`}
+      dangerouslySetInnerHTML={{ __html: chunk.html }}
+    />
+  ))
+}
+
+// 把条目拆成「头部（标题/日期）」+「若干正文原子段落」，供分页时在段落之间断页
+function buildEntryItem(module, item, variant) {
   const { type } = module
   const schema = itemSchemaFor(type, item)
 
   if (type === 'summary') {
-    return (
-      <div className="r-summary-item">
-        {schema.map((field) => (
-          <RichBlock
-            key={field.key}
-            value={item[field.key]}
-            className="r-summary"
-            list={Boolean(field.list)}
-          />
-        ))}
-      </div>
-    )
+    const parts = schema.flatMap((field) => richAtoms(item[field.key], {
+      className: 'r-summary',
+      list: Boolean(field.list),
+      keyPrefix: `summary:${field.key}`,
+    }))
+    return { wrapperClass: 'r-summary-item', head: null, parts }
   }
 
   if (type === 'skill') {
@@ -168,8 +219,8 @@ function Entry({ module, item, variant }) {
       schema.find((f) => isPlainField(f) && f.type !== 'select' && f.type !== 'date') || null
     const shortFields = schema.filter((f) => f !== nameField && isPlainField(f))
     const bodyFields = schema.filter((f) => f.type === 'richtext' || f.type === 'tags')
-    return (
-      <div className="r-skill-row">
+    const row = (
+      <div className="r-skill-row" data-part key="skill-row">
         {nameField && (
           <span className="r-skill-name">{plainText(item[nameField.key]) || '未命名技能'}</span>
         )}
@@ -182,6 +233,7 @@ function Entry({ module, item, variant }) {
           : <TagsLine key={f.key} value={item[f.key]} />)}
       </div>
     )
+    return { wrapperClass: 'r-skill-item', head: null, parts: [row] }
   }
 
   const primaryKey = (PRIMARY_KEYS[type] || []).find((k) =>
@@ -199,25 +251,32 @@ function Entry({ module, item, variant }) {
   const dateParts = dateFields.map((f) => plainText(item[f.key])).filter(Boolean)
   const showDate = (start || end) ? dateRange(start, end) : dateParts.join(' · ')
 
-  return (
-    <div className={`r-entry r-entry--${variant}`}>
-      <div className="r-entry-head">
-        <div className="r-entry-titles">
-          <span className="r-entry-title">{title || '未命名条目'}</span>
-          {subtitle && <span className="r-entry-subtitle">{subtitle}</span>}
-        </div>
-        {showDate && <span className="r-entry-date">{showDate}</span>}
+  const head = (
+    <div className="r-entry-head" data-head key="head">
+      <div className="r-entry-titles">
+        <span className="r-entry-title">{title || '未命名条目'}</span>
+        {subtitle && <span className="r-entry-subtitle">{subtitle}</span>}
       </div>
-      {bodyFields.map((f) => f.type === 'richtext'
-        ? <RichBlock
-            key={f.key}
-            value={item[f.key]}
-            className={f.list ? 'r-entry-bullets' : 'r-entry-rich'}
-            list={Boolean(f.list)}
-          />
-        : <TagsLine key={f.key} value={item[f.key]} />)}
+      {showDate && <span className="r-entry-date">{showDate}</span>}
     </div>
   )
+  const parts = bodyFields.flatMap((f) => {
+    if (f.type === 'richtext') {
+      return richAtoms(item[f.key], {
+        className: f.list ? 'r-entry-bullets' : 'r-entry-rich',
+        list: Boolean(f.list),
+        keyPrefix: `body:${f.key}`,
+      })
+    }
+    const tags = normalizeTags(item[f.key])
+    if (!tags.length) return []
+    return [
+      <div className="r-tags r-part" data-part key={`tags:${f.key}`}>
+        {tags.map((tag) => <span className="r-tag" key={tag}>{tag}</span>)}
+      </div>,
+    ]
+  })
+  return { wrapperClass: `r-entry r-entry--${variant}`, head, parts }
 }
 
 // ============ 版面模型：把简历拆成有序的「块」，供测量与分页使用 ============
@@ -233,7 +292,7 @@ function blockSection(module, variant, compact = false) {
     title: module.title,
     items: module.items.map((item, index) => ({
       key: `${module.id}:${index}`,
-      node: <Entry key={`${module.id}:${index}`} module={module} item={item} variant={variant} />,
+      ...buildEntryItem(module, item, variant),
     })),
   }
 }
@@ -387,6 +446,27 @@ export function buildSheetModel(resume) {
   }
 }
 
+function renderItemFull(item) {
+  return (
+    <div className={item.wrapperClass} data-item-key={item.key} key={item.key}>
+      {item.head}
+      {item.parts}
+    </div>
+  )
+}
+
+function renderItemFragment(f) {
+  return (
+    <div
+      key={f.key}
+      className={`${f.wrapperClass}${f.cont ? ' r-item-cont' : ''}`}
+    >
+      {f.showHead && f.head}
+      {f.parts}
+    </div>
+  )
+}
+
 function renderSectionBlock(block) {
   return (
     <section
@@ -394,7 +474,7 @@ function renderSectionBlock(block) {
       className={`r-section r-section--${block.variant} ${block.compact ? 'is-compact' : ''}`}
     >
       <h2 className="r-section-title">{block.title}</h2>
-      <div className="r-section-body">{block.items.map((it) => it.node)}</div>
+      <div className="r-section-body">{block.items.map(renderItemFull)}</div>
     </section>
   )
 }
@@ -412,7 +492,7 @@ function renderFragments(fragments) {
         className={`r-section r-section--${f.variant} ${f.compact ? 'is-compact' : ''} ${f.showTitle ? '' : 'r-section--cont'}`}
       >
         {f.showTitle && <h2 className="r-section-title">{f.title}</h2>}
-        <div className="r-section-body">{f.items.map((it) => it.node)}</div>
+        <div className="r-section-body">{f.items.map(renderItemFragment)}</div>
       </section>
     )
   })
