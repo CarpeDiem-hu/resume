@@ -801,15 +801,30 @@ select.field-input { cursor: pointer; }
 .zoom-value { font-size: 11.5px; color: #4b5563; min-width: 38px; text-align: center; font-variant-numeric: tabular-nums; }
 
 .preview-stage {
+  position: relative;
   flex: 1; overflow: auto; padding: 28px 20px 48px;
   display: flex; flex-direction: column; align-items: center;
 }
+/* 隐藏测量层：连续排版，用来量出每块高度，不展示也不打印 */
+.sheet-measure {
+  position: absolute; left: -99999px; top: 0;
+  width: 794px; visibility: hidden; pointer-events: none;
+}
+.pages {
+  width: 100%;
+  display: flex; flex-direction: column; align-items: center; gap: 24px;
+}
+.page-wrap { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.page-label {
+  font-size: 11px; color: #94a3b8; letter-spacing: 0.3px;
+  font-variant-numeric: tabular-nums;
+}
 .sheet-frame {
   width: 794px;
-  min-height: 1123px;
   flex-shrink: 0;
   box-shadow: 0 4px 24px rgba(15, 23, 42, 0.12), 0 1px 3px rgba(15, 23, 42, 0.06);
   border-radius: 2px;
+  overflow: hidden;
   transform-origin: top center;
 }
 .preview-footer-tip {
@@ -830,6 +845,11 @@ select.field-input { cursor: pointer; }
   print-color-adjust: exact;
 }
 .sheet h1, .sheet h2, .sheet p, .sheet ul { margin: 0; }
+/* 分页后的单页：固定为 A4 尺寸，内容已由分页算法装入，不会溢出 */
+.sheet.is-page { height: 1123px; min-height: 0; overflow: hidden; }
+.sheet.is-page.is-overflow { height: auto; min-height: 1123px; overflow: visible; }
+.sheet.is-page .r-section:last-child { margin-bottom: 0; }
+.r-section--cont > .r-section-body { margin-top: 0; }
 .r-name { font-size: var(--r-name-size); font-weight: 700; line-height: 1.2; letter-spacing: 1px; }
 
 .r-section { margin-bottom: var(--r-section-gap); }
@@ -1283,23 +1303,38 @@ select.field-input { cursor: pointer; }
     display: block !important; height: auto !important;
     overflow: visible !important; background: #fff !important;
   }
+  .sheet-measure { display: none !important; }
+  .preview-toolbar, .preview-footer-tip { display: none !important; }
   .preview-stage {
     display: block !important; padding: 0 !important; margin: 0 !important;
     overflow: visible !important;
   }
+  .pages { display: block !important; width: auto !important; gap: 0 !important; }
+  .page-wrap { display: block !important; gap: 0 !important; break-after: page; }
+  .page-wrap:last-child { break-after: auto; }
+  .page-label { display: none !important; }
   .sheet-frame {
     zoom: 1 !important;
     width: 210mm !important;
-    min-height: 297mm !important;
     margin: 0 !important;
     box-shadow: none !important;
     border-radius: 0 !important;
+    overflow: visible !important;
   }
-  .sheet {
+  /* 打印时每页严格对应一张 A4，分页与预览完全一致 */
+  .sheet.is-page {
     width: 210mm !important;
-    min-height: 297mm !important;
+    height: 296.8mm !important;
+    min-height: 0 !important;
+    overflow: hidden !important;
+    break-inside: avoid;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
+  }
+  .sheet.is-page.is-overflow {
+    height: auto !important;
+    min-height: 296.8mm !important;
+    overflow: visible !important;
   }
   .r-entry { break-inside: avoid; }
   .r-section-title, .r-section--sidebar .r-section-title { break-after: avoid; }

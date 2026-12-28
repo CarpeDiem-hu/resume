@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ZoomIn, ZoomOut, Maximize2, FileCheck2 } from 'lucide-react'
-import ResumeSheet from './ResumeTemplates'
+import ResumeSheet, { SheetPage, buildSheetModel } from './ResumeTemplates'
+import { measureSheet, paginateSheet } from '../utils/pagination'
 import { FONT_OPTIONS, TEMPLATES, DEFAULT_CUSTOM_LAYOUT } from '../data/resumeData'
 
 const DENSITY = {
@@ -17,7 +18,9 @@ const SIZE = {
 
 export default function PreviewPanel({ resume }) {
   const [zoom, setZoom] = useState(0.9)
+  const [pages, setPages] = useState(null)
   const stageRef = useRef(null)
+  const measureRef = useRef(null)
   const { settings } = resume
 
   const fitWidth = () => {
@@ -38,38 +41,51 @@ export default function PreviewPanel({ resume }) {
   const font = FONT_OPTIONS.find((f) => f.id === settings.font) || FONT_OPTIONS[0]
   const templateName = TEMPLATES.find((t) => t.id === settings.template)?.name || '经典单栏'
 
-  const styleVars = settings.template === 'custom'
-    ? (() => {
-        const cl = { ...DEFAULT_CUSTOM_LAYOUT, ...(settings.customLayout || {}) }
-        return {
-          '--r-accent': settings.accent,
-          '--r-font-family': font.value,
-          '--r-pad-y': `${cl.paddingY}px`,
-          '--r-pad-x': `${cl.paddingX}px`,
-          '--r-section-gap': `${cl.sectionGap}px`,
-          '--r-item-gap': `${cl.itemGap}px`,
-          '--r-line': cl.lineHeight,
-          '--r-font-size': `${cl.fontSize}px`,
-          '--r-name-size': `${cl.fontSize + 16.5}px`,
-          '--r-section-size': `${cl.fontSize + 1}px`,
-          '--c-sidebar-width': `${cl.sidebarWidth}px`,
-          '--c-column-gap': `${cl.columnGap}px`,
-          '--c-corner-radius': `${cl.cornerRadius}px`,
-          '--c-letter-spacing': `${cl.letterSpacing}px`,
-        }
-      })()
-    : {
+  const styleVars = useMemo(() => {
+    if (settings.template === 'custom') {
+      const cl = { ...DEFAULT_CUSTOM_LAYOUT, ...(settings.customLayout || {}) }
+      return {
         '--r-accent': settings.accent,
         '--r-font-family': font.value,
-        '--r-pad-y': `${density.padY}px`,
-        '--r-pad-x': `${density.padX}px`,
-        '--r-section-gap': `${density.sectionGap}px`,
-        '--r-item-gap': `${density.itemGap}px`,
-        '--r-line': density.line,
-        '--r-font-size': `${size.base}px`,
-        '--r-name-size': `${size.name}px`,
-        '--r-section-size': `${size.section}px`,
+        '--r-pad-y': `${cl.paddingY}px`,
+        '--r-pad-x': `${cl.paddingX}px`,
+        '--r-section-gap': `${cl.sectionGap}px`,
+        '--r-item-gap': `${cl.itemGap}px`,
+        '--r-line': cl.lineHeight,
+        '--r-font-size': `${cl.fontSize}px`,
+        '--r-name-size': `${cl.fontSize + 16.5}px`,
+        '--r-section-size': `${cl.fontSize + 1}px`,
+        '--c-sidebar-width': `${cl.sidebarWidth}px`,
+        '--c-column-gap': `${cl.columnGap}px`,
+        '--c-corner-radius': `${cl.cornerRadius}px`,
+        '--c-letter-spacing': `${cl.letterSpacing}px`,
       }
+    }
+    return {
+      '--r-accent': settings.accent,
+      '--r-font-family': font.value,
+      '--r-pad-y': `${density.padY}px`,
+      '--r-pad-x': `${density.padX}px`,
+      '--r-section-gap': `${density.sectionGap}px`,
+      '--r-item-gap': `${density.itemGap}px`,
+      '--r-line': density.line,
+      '--r-font-size': `${size.base}px`,
+      '--r-name-size': `${size.name}px`,
+      '--r-section-size': `${size.section}px`,
+    }
+  }, [settings, density, size, font])
+
+  const model = useMemo(() => buildSheetModel(resume), [resume])
+
+  // 测量隐藏的连续版面，按 A4 高度分页（每次内容或样式变化后重排）
+  useLayoutEffect(() => {
+    const root = measureRef.current
+    if (!root) return
+    const measured = measureSheet(root)
+    setPages(paginateSheet(measured, model))
+  }, [resume, model, styleVars])
+
+  const pageCount = pages?.length || 0
 
   return (
     <main className="preview-panel no-print">
@@ -78,7 +94,9 @@ export default function PreviewPanel({ resume }) {
           <FileCheck2 size={15} />
           <span className="preview-title">实时预览</span>
           <span className="preview-badge">{templateName}</span>
-          <span className="preview-a4">A4 · 210 × 297 mm</span>
+          <span className="preview-a4">
+            A4 · 210 × 297 mm{pageCount ? ` · 共 ${pageCount} 页` : ''}
+          </span>
         </div>
         <div className="zoom-controls">
           <button className="icon-btn" onClick={() => setZoom((z) => Math.max(0.45, +(z - 0.1).toFixed(2)))} title="缩小">
@@ -95,10 +113,31 @@ export default function PreviewPanel({ resume }) {
       </div>
 
       <div className="preview-stage" ref={stageRef}>
-        <div className="sheet-frame" style={{ ...styleVars, zoom }}>
-          <ResumeSheet resume={resume} />
+        {/* 隐藏测量层：连续排版，不参与展示与打印 */}
+        <div className="sheet-measure" style={styleVars} aria-hidden="true">
+          <div ref={measureRef}>
+            <ResumeSheet resume={resume} />
+          </div>
         </div>
-        <div className="preview-footer-tip">内容超出一页时，打印导出会自动分页</div>
+
+        {pages && (
+          <div className="pages" style={styleVars}>
+            {pages.map((page, i) => (
+              <div className="page-wrap" key={i}>
+                <div className="sheet-frame" style={{ zoom }}>
+                  <SheetPage model={model} flows={page.flows} overflow={page.overflow} />
+                </div>
+                <div className="page-label">第 {i + 1} / {pages.length} 页</div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div className="preview-footer-tip">
+          {pageCount > 1
+            ? `已按 A4 自动分页，共 ${pageCount} 页；导出 PDF 与预览分页一致`
+            : '按 A4 纸张排版，导出 PDF 与预览一致'}
+        </div>
       </div>
     </main>
   )

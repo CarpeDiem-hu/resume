@@ -1,3 +1,4 @@
+import { Fragment } from 'react'
 import { Phone, Mail, MapPin, Link2 } from 'lucide-react'
 import { DEFAULT_CUSTOM_LAYOUT, itemSchemaFor, normalizeTags } from '../data/resumeData'
 import { hasRichMarkup, htmlToPlain, sanitizeHtml } from '../utils/richText'
@@ -149,7 +150,7 @@ function Entry({ module, item, variant }) {
 
   if (type === 'summary') {
     return (
-      <>
+      <div className="r-summary-item">
         {schema.map((field) => (
           <RichBlock
             key={field.key}
@@ -158,7 +159,7 @@ function Entry({ module, item, variant }) {
             list={Boolean(field.list)}
           />
         ))}
-      </>
+      </div>
     )
   }
 
@@ -219,17 +220,22 @@ function Entry({ module, item, variant }) {
   )
 }
 
-function Section({ module, variant = 'classic', compact = false }) {
-  return (
-    <section className={`r-section r-section--${variant} ${compact ? 'is-compact' : ''}`}>
-      <h2 className="r-section-title">{module.title}</h2>
-      <div className="r-section-body">
-        {module.items.map((item, i) => (
-          <Entry key={i} module={module} item={item} variant={variant} />
-        ))}
-      </div>
-    </section>
-  )
+// ============ 版面模型：把简历拆成有序的「块」，供测量与分页使用 ============
+
+const blockAtom = (key, node) => ({ type: 'atom', key, node: <Fragment key={key}>{node}</Fragment> })
+
+function blockSection(module, variant, compact = false) {
+  return {
+    type: 'section',
+    key: module.id,
+    variant,
+    compact,
+    title: module.title,
+    items: module.items.map((item, index) => ({
+      key: `${module.id}:${index}`,
+      node: <Entry key={`${module.id}:${index}`} module={module} item={item} variant={variant} />,
+    })),
+  }
 }
 
 function getBasic(modules) {
@@ -257,24 +263,35 @@ function BasicAsSection({ basic }) {
   )
 }
 
-function CustomZone({ modules, basic, isSide, headerStyle }) {
-  const sideBasicHere = headerStyle === 'sidebar' && isSide &&
-    modules.some((m) => m.type === 'basic')
-  const basicAsSection = headerStyle === 'none' &&
-    modules.some((m) => m.type === 'basic')
-
-  return (
-    <div className={`c-zone ${isSide ? 'c-zone--side' : 'c-zone--main'}`}>
-      {sideBasicHere && <BasicView basic={basic} variant="sidebar" />}
-      {modules.filter((m) => m.type !== 'basic').map((m) => (
-        <Section key={m.id} module={m} variant={isSide ? 'custom-side' : 'custom-main'} />
-      ))}
-      {basicAsSection && <BasicAsSection basic={basic} />}
-    </div>
-  )
+function buildSidebarModel(resume) {
+  const visible = visibleModules(resume.modules)
+  const basic = getBasic(resume.modules)
+  const SIDE_TYPES = ['basic', 'skill', 'certificate', 'custom']
+  const left = visible.filter((m) => SIDE_TYPES.includes(m.type))
+  const right = visible.filter((m) => !SIDE_TYPES.includes(m.type))
+  return {
+    sheetClass: 'sheet sheet--sidebar',
+    sheetAttrs: {},
+    flows: [
+      {
+        key: 'side',
+        wrap: { tag: 'aside', className: 'r-sidebar' },
+        blocks: [
+          ...left.filter((m) => m.type === 'basic').map((m) =>
+            blockAtom(`${m.id}:basic`, <BasicView basic={basic} variant="sidebar" />)),
+          ...left.filter((m) => m.type !== 'basic').map((m) => blockSection(m, 'sidebar', true)),
+        ],
+      },
+      {
+        key: 'main',
+        wrap: { tag: 'main', className: 'r-sidebar-main' },
+        blocks: right.map((m) => blockSection(m, 'sidebar-main')),
+      },
+    ],
+  }
 }
 
-export function CustomSheet({ resume }) {
+function buildCustomModel(resume) {
   const { modules, settings } = resume
   const layout = { ...DEFAULT_CUSTOM_LAYOUT, ...(settings.customLayout || {}) }
   const visible = visibleModules(modules)
@@ -283,7 +300,7 @@ export function CustomSheet({ resume }) {
   const headerVisible = layout.headerStyle !== 'none' &&
     !(layout.headerStyle === 'sidebar' && twoColumns)
 
-  const attrs = {
+  const sheetAttrs = {
     'data-section-style': layout.sectionStyle,
     'data-divider-style': layout.dividerStyle,
     'data-bullet-style': layout.bulletStyle,
@@ -291,20 +308,24 @@ export function CustomSheet({ resume }) {
     'data-sidebar-bg': layout.sidebarBg,
     'data-columns': twoColumns ? '2' : '1',
   }
+  const sheetClass = `sheet sheet--custom ${twoColumns ? 'sheet--custom-2col' : ''} ${headerVisible ? '' : 'has-no-header'}`
+    .replace(/\s+/g, ' ').trim()
 
   if (!twoColumns) {
-    return (
-      <div className={`sheet sheet--custom ${headerVisible ? '' : 'has-no-header'}`} {...attrs}>
-        {visible.map((m) => {
-          if (m.type === 'basic') {
-            return headerVisible
-              ? <BasicView key={m.id} basic={basic} variant={layout.headerStyle} />
-              : <BasicAsSection key={m.id} basic={basic} />
-          }
-          return <Section key={m.id} module={m} variant="custom-main" />
-        })}
-      </div>
-    )
+    return {
+      sheetClass,
+      sheetAttrs,
+      flows: [{
+        key: 'main',
+        wrap: null,
+        blocks: visible.map((m) => {
+          if (m.type !== 'basic') return blockSection(m, 'custom-main')
+          return headerVisible
+            ? blockAtom(`${m.id}:basic`, <BasicView basic={basic} variant={layout.headerStyle} />)
+            : blockAtom(`${m.id}:basic`, <BasicAsSection basic={basic} />)
+        }),
+      }],
+    }
   }
 
   const [sideKey, mainKey] = layout.columnOrder?.[0] === 'right' ? ['right', 'left'] : ['left', 'right']
@@ -313,61 +334,124 @@ export function CustomSheet({ resume }) {
     : placementOf(m, layout.placements))
   const sideModules = visible.filter((m) => assigned(m) === sideKey)
   const mainModules = visible.filter((m) => assigned(m) === mainKey)
-  const sideFirst = sideKey === 'left'
 
-  const sideZone = (
-    <CustomZone key="side" modules={sideModules} basic={basic} isSide headerStyle={layout.headerStyle} />
-  )
-  const mainZone = (
-    <CustomZone key="main" modules={mainModules} basic={basic} isSide={false} headerStyle={layout.headerStyle} />
-  )
+  const buildZone = (key, mods, isSide) => {
+    const blocks = []
+    const sideBasicHere = layout.headerStyle === 'sidebar' && isSide &&
+      mods.some((m) => m.type === 'basic')
+    const basicAsSection = layout.headerStyle === 'none' && mods.some((m) => m.type === 'basic')
+    if (sideBasicHere) blocks.push(blockAtom('basic:side', <BasicView basic={basic} variant="sidebar" />))
+    mods.filter((m) => m.type !== 'basic').forEach((m) => {
+      blocks.push(blockSection(m, isSide ? 'custom-side' : 'custom-main'))
+    })
+    if (basicAsSection) blocks.push(blockAtom('basic:section', <BasicAsSection basic={basic} />))
+    return {
+      key,
+      wrap: { tag: 'div', className: `c-zone ${isSide ? 'c-zone--side' : 'c-zone--main'}` },
+      blocks,
+    }
+  }
 
-  return (
-    <div className={`sheet sheet--custom sheet--custom-2col ${headerVisible ? '' : 'has-no-header'}`} {...attrs}>
-      {sideFirst ? [sideZone, mainZone] : [mainZone, sideZone]}
-    </div>
-  )
+  const sideFlow = buildZone('side', sideModules, true)
+  const mainFlow = buildZone('main', mainModules, false)
+  return {
+    sheetClass,
+    sheetAttrs,
+    flows: sideKey === 'left' ? [sideFlow, mainFlow] : [mainFlow, sideFlow],
+  }
 }
 
-export default function ResumeSheet({ resume }) {
+export function buildSheetModel(resume) {
   const { modules, settings } = resume
 
-  if (settings.template === 'custom') {
-    return <CustomSheet resume={resume} />
-  }
-
-  const visible = visibleModules(modules)
-  const basic = getBasic(modules)
-
-  if (settings.template === 'sidebar') {
-    const left = visible.filter((m) => ['basic', 'skill', 'certificate', 'custom'].includes(m.type))
-    const right = visible.filter((m) => !['basic', 'skill', 'certificate', 'custom'].includes(m.type))
-    return (
-      <div className="sheet sheet--sidebar">
-        <aside className="r-sidebar">
-          <BasicView basic={basic} variant="sidebar" />
-          {left.filter((m) => m.type !== 'basic').map((m) => (
-            <Section key={m.id} module={m} variant="sidebar" compact />
-          ))}
-        </aside>
-        <main className="r-sidebar-main">
-          {right.map((m) => <Section key={m.id} module={m} variant="sidebar-main" />)}
-        </main>
-      </div>
-    )
-  }
+  if (settings.template === 'custom') return buildCustomModel(resume)
+  if (settings.template === 'sidebar') return buildSidebarModel(resume)
 
   const variant = settings.template === 'modern' ? 'modern'
     : settings.template === 'minimal' ? 'minimal'
       : 'classic'
-
-  return (
-    <div className={`sheet sheet--${variant}`}>
-      {visible.map((m) => (
+  const visible = visibleModules(modules)
+  const basic = getBasic(modules)
+  return {
+    sheetClass: `sheet sheet--${variant}`,
+    sheetAttrs: {},
+    flows: [{
+      key: 'main',
+      wrap: null,
+      blocks: visible.map((m) => (
         m.type === 'basic'
-          ? <BasicView key={m.id} basic={basic} variant={variant} />
-          : <Section key={m.id} module={m} variant={variant} />
-      ))}
+          ? blockAtom(`${m.id}:basic`, <BasicView basic={basic} variant={variant} />)
+          : blockSection(m, variant)
+      )),
+    }],
+  }
+}
+
+function renderSectionBlock(block) {
+  return (
+    <section
+      key={block.key}
+      className={`r-section r-section--${block.variant} ${block.compact ? 'is-compact' : ''}`}
+    >
+      <h2 className="r-section-title">{block.title}</h2>
+      <div className="r-section-body">{block.items.map((it) => it.node)}</div>
+    </section>
+  )
+}
+
+function renderBlocks(blocks) {
+  return blocks.map((b) => (b.type === 'atom' ? b.node : renderSectionBlock(b)))
+}
+
+function renderFragments(fragments) {
+  return fragments.map((f, i) => {
+    if (f.kind === 'atom') return <Fragment key={`a${i}`}>{f.node}</Fragment>
+    return (
+      <section
+        key={`s${i}`}
+        className={`r-section r-section--${f.variant} ${f.compact ? 'is-compact' : ''} ${f.showTitle ? '' : 'r-section--cont'}`}
+      >
+        {f.showTitle && <h2 className="r-section-title">{f.title}</h2>}
+        <div className="r-section-body">{f.items.map((it) => it.node)}</div>
+      </section>
+    )
+  })
+}
+
+// 完整连续渲染：仅用于隐藏测量，不直接展示
+export default function ResumeSheet({ resume }) {
+  const model = buildSheetModel(resume)
+  const singleFlow = !model.flows[0].wrap
+  return (
+    <div
+      className={model.sheetClass}
+      {...model.sheetAttrs}
+      {...(singleFlow ? { 'data-flow': model.flows[0].key } : {})}
+    >
+      {model.flows.map((flow) => {
+        const content = renderBlocks(flow.blocks)
+        if (!flow.wrap) return <Fragment key={flow.key}>{content}</Fragment>
+        const Tag = flow.wrap.tag
+        return (
+          <Tag key={flow.key} className={flow.wrap.className} data-flow={flow.key}>
+            {content}
+          </Tag>
+        )
+      })}
+    </div>
+  )
+}
+
+// 单页渲染：按分页结果渲染某一页的内容片段
+export function SheetPage({ model, flows, overflow = false }) {
+  return (
+    <div className={`${model.sheetClass} is-page ${overflow ? 'is-overflow' : ''}`} {...model.sheetAttrs}>
+      {model.flows.map((flow, fi) => {
+        const content = renderFragments(flows[fi] || [])
+        if (!flow.wrap) return <Fragment key={flow.key}>{content}</Fragment>
+        const Tag = flow.wrap.tag
+        return <Tag key={flow.key} className={flow.wrap.className}>{content}</Tag>
+      })}
     </div>
   )
 }
