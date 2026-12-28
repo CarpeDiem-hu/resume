@@ -15,6 +15,79 @@ export const RICH_FIELDS = {
   custom: { description: true },
 }
 
+// 条目字段可选的输入方式
+export const FIELD_TYPES = [
+  { id: 'text', name: '单行文本' },
+  { id: 'richtext', name: '多行富文本' },
+  { id: 'date', name: '日期' },
+  { id: 'select', name: '下拉选择' },
+  { id: 'tags', name: '标签' },
+]
+
+export function defaultSchemaFor(type) {
+  const meta = MODULE_META[type]
+  if (!meta) return []
+  return meta.fields.map((f) => {
+    const richList = RICH_FIELDS[type]?.[f.key]
+    return {
+      key: f.key,
+      label: f.label,
+      placeholder: f.placeholder || '',
+      type: richList !== undefined ? 'richtext' : (f.type === 'select' ? 'select' : 'text'),
+      list: richList !== undefined ? Boolean(richList) : false,
+      options: f.options || [],
+      span: f.span || 1,
+      builtin: true,
+    }
+  })
+}
+
+export function itemSchemaFor(type, item) {
+  return normalizeSchema(type, item?.schema) || defaultSchemaFor(type)
+}
+
+export function normalizeSchema(type, schema) {
+  if (!Array.isArray(schema)) return null
+  const defaultSchema = defaultSchemaFor(type)
+  const byKey = new Map(defaultSchema.map((f) => [f.key, f]))
+  const seen = new Set()
+  const result = []
+  for (const raw of schema) {
+    if (!raw || typeof raw !== 'object') continue
+    const def = byKey.get(raw.key)
+    const key = def
+      ? raw.key
+      : (typeof raw.key === 'string' && /^cf_[a-z0-9_]+$/i.test(raw.key) ? raw.key : null)
+    if (!key || seen.has(key)) continue
+    seen.add(key)
+    const typeId = FIELD_TYPES.some((t) => t.id === raw.type) ? raw.type : (def?.type || 'text')
+    result.push({
+      key,
+      label: String(raw.label || def?.label || '自定义字段').slice(0, 40),
+      placeholder: def?.placeholder || '',
+      type: typeId,
+      list: typeId === 'richtext' ? Boolean(raw.list ?? def?.list) : false,
+      options: Array.isArray(raw.options)
+        ? raw.options.map((o) => String(o).slice(0, 60)).filter(Boolean)
+        : (def?.options || []),
+      span: raw.span === 2 ? 2 : 1,
+      builtin: Boolean(def),
+    })
+  }
+  return result.length ? result : null
+}
+
+export function normalizeTags(value) {
+  const list = Array.isArray(value)
+    ? value
+    : String(value ?? '').split(/[,，、;；\n]/)
+  const seen = new Set()
+  return list
+    .map((v) => String(v ?? '').trim().slice(0, 40))
+    .filter((v) => v && !seen.has(v) && seen.add(v))
+    .slice(0, 30)
+}
+
 export const TEMPLATES = [
   { id: 'classic', name: '经典单栏', desc: '清爽专业 · 适用性最广' },
   { id: 'sidebar', name: '左栏双栏', desc: '重点突出 · 信息层次分明' },
@@ -185,10 +258,11 @@ export const MODULE_ICONS = {
 
 export const SIDEBAR_MODULES = new Set(['basic', 'skill', 'certificate', 'custom'])
 
-export function createEmptyItem(type) {
+export function createEmptyItem(type, schema) {
   const entry = {}
-  for (const field of MODULE_META[type].fields) {
-    entry[field.key] = ''
+  const fields = schema || defaultSchemaFor(type)
+  for (const field of fields) {
+    entry[field.key] = field.type === 'tags' ? [] : ''
   }
   return entry
 }
@@ -334,10 +408,21 @@ export function normalizeResume(parsed) {
   const modules = (parsed.modules || []).map((m) => ({
     ...m,
     items: (m.items || []).map((item) => {
-      const richFields = RICH_FIELDS[m.type] || {}
+      const schema = normalizeSchema(m.type, item.schema)
+      const fields = schema || defaultSchemaFor(m.type)
       const next = { ...item }
-      for (const [key, list] of Object.entries(richFields)) {
-        if (next[key] != null) next[key] = toRichHtml(next[key], { list })
+      if (schema) next.schema = schema
+      else delete next.schema
+      for (const field of fields) {
+        const val = next[field.key]
+        if (val == null) continue
+        if (field.type === 'richtext') {
+          next[field.key] = toRichHtml(Array.isArray(val) ? val.join(' ') : val, { list: field.list })
+        } else if (field.type === 'tags') {
+          next[field.key] = normalizeTags(val)
+        } else if (Array.isArray(val)) {
+          next[field.key] = val.map((v) => String(v ?? '')).join(' · ')
+        }
       }
       return next
     }),

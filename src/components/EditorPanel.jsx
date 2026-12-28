@@ -1,48 +1,124 @@
 import { useRef, useState } from 'react'
 import {
   GripVertical, Eye, EyeOff, ChevronDown, ChevronUp, Plus, Trash2,
-  ArrowUp, ArrowDown, Palette, ListChecks, X, WandSparkles,
+  ArrowUp, ArrowDown, Palette, ListChecks, X, WandSparkles, SlidersHorizontal, Calendar,
 } from 'lucide-react'
-import { MODULE_META, RICH_FIELDS, createEmptyItem } from '../data/resumeData'
-import { htmlToPlain } from '../utils/richText'
+import {
+  MODULE_META, defaultSchemaFor, itemSchemaFor,
+  normalizeTags, createEmptyItem,
+} from '../data/resumeData'
+import { htmlToPlain, toRichHtml } from '../utils/richText'
+import { useFlipReorder } from '../utils/useFlipReorder'
 import ModuleIcon from './ModuleIcon'
 import StylePanel from './StylePanel'
 import CustomTemplatePanel from './CustomTemplatePanel'
 import RichTextEditor from './RichTextEditor'
+import ItemSchemaPanel from './ItemSchemaPanel'
 
 let uid = 0
 const nextId = (prefix) => `${prefix}_${Date.now()}_${++uid}`
 
-function Field({ field, moduleType, value, onChange }) {
+function TagsInput({ value, onChange, placeholder }) {
+  const tags = normalizeTags(value)
+  const [draft, setDraft] = useState('')
+
+  const commit = (raw) => {
+    const parts = String(raw || '').split(/[,，、;；]/).map((s) => s.trim()).filter(Boolean)
+    if (!parts.length) return
+    onChange(normalizeTags([...tags, ...parts]))
+    setDraft('')
+  }
+
+  return (
+    <div className="tags-input">
+      {tags.map((tag) => (
+        <span className="tags-chip" key={tag}>
+          {tag}
+          <button
+            type="button"
+            onClick={() => onChange(tags.filter((t) => t !== tag))}
+            title={`移除 ${tag}`}
+          ><X size={11} /></button>
+        </span>
+      ))}
+      <input
+        type="text"
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ',' || e.key === '，') {
+            e.preventDefault()
+            commit(draft)
+          } else if (e.key === 'Backspace' && !draft && tags.length) {
+            onChange(tags.slice(0, -1))
+          }
+        }}
+        onBlur={() => commit(draft)}
+        placeholder={tags.length ? '继续添加…' : (placeholder || '输入后按回车，多个用逗号分隔')}
+      />
+    </div>
+  )
+}
+
+function DateField({ value, onChange, placeholder }) {
+  const str = typeof value === 'string' ? value : ''
+  const pickerValue = /^\d{4}-\d{2}-\d{2}$/.test(str) ? str : ''
+  return (
+    <div className="date-field">
+      <input
+        className="field-input"
+        type="text"
+        value={str}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder || '如：2022.05 或 至今'}
+      />
+      <label className="date-picker-btn" title="选择日期">
+        <Calendar size={14} />
+        <input
+          type="date"
+          value={pickerValue}
+          onChange={(e) => {
+            if (e.target.value) onChange(e.target.value.replace(/-/g, '.'))
+          }}
+        />
+      </label>
+    </div>
+  )
+}
+
+function Field({ field, value, onChange }) {
+  const Tag = field.type === 'richtext' ? 'div' : 'label'
   const common = {
     className: 'field-input',
-    value: value ?? '',
+    value: field.type === 'tags' ? '' : (value ?? ''),
     placeholder: field.placeholder,
     onChange: (e) => onChange(e.target.value),
   }
-  const richList = RICH_FIELDS[moduleType]?.[field.key]
-  const Tag = richList !== undefined ? 'div' : 'label'
 
   return (
     <Tag className={`field field-span-${field.span || 1}`}>
       <span className="field-label">
         {field.label}
-        {richList !== undefined && <em className="field-rich-badge">富文本</em>}
+        {field.type === 'richtext' && <em className="field-rich-badge">富文本</em>}
+        {field.type === 'tags' && <em className="field-type-badge">标签</em>}
+        {field.type === 'date' && <em className="field-type-badge">日期</em>}
       </span>
-      {richList !== undefined ? (
+      {field.type === 'richtext' ? (
         <RichTextEditor
           value={value}
           onChange={onChange}
           placeholder={field.placeholder}
-          list={richList}
+          list={Boolean(field.list)}
           ariaLabel={`${field.label}（富文本）`}
         />
-      ) : field.type === 'textarea' ? (
-        <textarea {...common} rows={3} />
+      ) : field.type === 'tags' ? (
+        <TagsInput value={value} onChange={onChange} placeholder={field.placeholder} />
+      ) : field.type === 'date' ? (
+        <DateField value={value} onChange={onChange} placeholder={field.placeholder} />
       ) : field.type === 'select' ? (
         <select {...common}>
           <option value="">请选择</option>
-          {field.options.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
+          {(field.options || []).map((opt) => <option key={opt} value={opt}>{opt}</option>)}
         </select>
       ) : (
         <input {...common} type="text" />
@@ -55,14 +131,17 @@ function ModuleCard({
   module, index, total, dragId, overId, basicPinned,
   onDragStart, onDragEnter, onDragEnd, onDrop, onMoveModule,
   onUpdate, onAddItem, onUpdateItem, onDeleteItem, onMoveItem, onDeleteModule,
+  onSchemaChange, onResetSchema,
 }) {
   const [collapsed, setCollapsed] = useState(false)
+  const [schemaOpen, setSchemaOpen] = useState(null)
   const meta = MODULE_META[module.type]
   const isSingle = Boolean(meta.single)
   const pinned = basicPinned && module.type === 'basic'
 
   return (
     <div
+      data-flip-id={module.id}
       className={`module-card ${!module.visible ? 'is-hidden' : ''} ${dragId === module.id ? 'is-dragging' : ''} ${overId === module.id ? 'is-drag-over' : ''}`}
       onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move' }}
       onDragEnter={() => onDragEnter(module.id)}
@@ -136,52 +215,78 @@ function ModuleCard({
 
       {!collapsed && (
         <div className="module-body">
-          {module.items.map((item, itemIndex) => (
-            <div className="item-block" key={itemIndex}>
-              <div className="item-block-head">
-                <span className="item-badge">
-                  {isSingle ? '内容' : `${itemIndex + 1}`}
-                </span>
-                <span className="item-summary">
-                  {Object.values(item)
-                    .map((v) => (typeof v === 'string' ? htmlToPlain(v).split('\n')[0] : ''))
-                    .find(Boolean) || '未填写内容'}
-                </span>
-                {!isSingle && (
+          {module.items.map((item, itemIndex) => {
+            const schema = itemSchemaFor(module.type, item)
+            const open = schemaOpen === itemIndex
+            return (
+              <div className="item-block" key={itemIndex}>
+                <div className="item-block-head">
+                  <span className="item-badge">
+                    {isSingle ? '内容' : `${itemIndex + 1}`}
+                  </span>
+                  <span className="item-summary">
+                    {Object.entries(item)
+                      .filter(([k]) => k !== 'schema')
+                      .map(([, v]) => {
+                        if (Array.isArray(v)) return v.join('、')
+                        return typeof v === 'string' ? htmlToPlain(v).split('\n')[0] : ''
+                      })
+                      .find(Boolean) || '未填写内容'}
+                  </span>
                   <div className="item-actions">
-                    <button
-                      className="icon-btn tiny"
-                      disabled={itemIndex === 0}
-                      onClick={() => onMoveItem(module.id, itemIndex, -1)}
-                      title="上移"
-                    ><ArrowUp size={13} /></button>
-                    <button
-                      className="icon-btn tiny"
-                      disabled={itemIndex === module.items.length - 1}
-                      onClick={() => onMoveItem(module.id, itemIndex, 1)}
-                      title="下移"
-                    ><ArrowDown size={13} /></button>
-                    <button
-                      className="icon-btn tiny danger-hover"
-                      onClick={() => onDeleteItem(module.id, itemIndex)}
-                      title="删除此条"
-                    ><Trash2 size={13} /></button>
+                    {module.type !== 'basic' && (
+                      <button
+                        className={`schema-toggle-btn ${open ? 'is-active' : ''}`}
+                        onClick={() => setSchemaOpen(open ? null : itemIndex)}
+                        title="自定义本条目的字段与输入方式"
+                      >
+                        <SlidersHorizontal size={12} /> 字段配置
+                      </button>
+                    )}
+                    {!isSingle && (
+                      <>
+                        <button
+                          className="icon-btn tiny"
+                          disabled={itemIndex === 0}
+                          onClick={() => onMoveItem(module.id, itemIndex, -1)}
+                          title="上移"
+                        ><ArrowUp size={13} /></button>
+                        <button
+                          className="icon-btn tiny"
+                          disabled={itemIndex === module.items.length - 1}
+                          onClick={() => onMoveItem(module.id, itemIndex, 1)}
+                          title="下移"
+                        ><ArrowDown size={13} /></button>
+                        <button
+                          className="icon-btn tiny danger-hover"
+                          onClick={() => onDeleteItem(module.id, itemIndex)}
+                          title="删除此条"
+                        ><Trash2 size={13} /></button>
+                      </>
+                    )}
                   </div>
-                )}
-              </div>
-              <div className="field-grid">
-                {meta.fields.map((field) => (
-                  <Field
-                    key={field.key}
-                    field={field}
-                    moduleType={module.type}
-                    value={item[field.key]}
-                    onChange={(val) => onUpdateItem(module.id, itemIndex, field.key, val)}
+                </div>
+                {open && module.type !== 'basic' && (
+                  <ItemSchemaPanel
+                    schema={schema}
+                    onChange={(next) => onSchemaChange(module.id, itemIndex, next)}
+                    onReset={() => onResetSchema(module.id, itemIndex)}
+                    onClose={() => setSchemaOpen(null)}
                   />
-                ))}
+                )}
+                <div className="field-grid">
+                  {schema.map((field) => (
+                    <Field
+                      key={field.key}
+                      field={field}
+                      value={item[field.key]}
+                      onChange={(val) => onUpdateItem(module.id, itemIndex, field.key, val)}
+                    />
+                  ))}
+                </div>
               </div>
-            </div>
-          ))}
+            )
+          })}
           {!isSingle && (
             <button className="add-item-btn" onClick={() => onAddItem(module.id)}>
               <Plus size={14} /> 添加{meta.title.replace('经历', '').replace('特长', '').replace('荣誉', '')}条目
@@ -202,10 +307,13 @@ export default function EditorPanel({
   })
   const [dragId, setDragId] = useState(null)
   const [overId, setOverId] = useState(null)
+  const [dropIndicator, setDropIndicator] = useState(null)
+  const listRef = useRef(null)
   const dragIdRef = useRef(null)
   const [addMenuOpen, setAddMenuOpen] = useState(false)
 
   const modules = resume.modules
+  useFlipReorder(listRef, modules.map((m) => m.id).join(','))
   const settings = resume.settings || {}
   const basicPinned = settings.template === 'sidebar' ||
     (settings.template === 'custom' && settings.customLayout?.columns === 2)
@@ -243,6 +351,55 @@ export default function EditorPanel({
       const items = [...m.items]
       const [moved] = items.splice(itemIndex, 1)
       items.splice(target, 0, moved)
+      return { ...m, items }
+    }))
+
+  const convertValue = (oldField, newField, raw) => {
+    if (oldField && oldField.type === newField.type) return raw
+    const plain = htmlToPlain(Array.isArray(raw) ? raw.join('、') : (raw ?? ''))
+    if (newField.type === 'richtext') return plain ? toRichHtml(plain, { list: Boolean(newField.list) }) : ''
+    if (newField.type === 'tags') return normalizeTags(plain)
+    return plain.replace(/\n+/g, ' · ')
+  }
+
+  const applySchema = (moduleId, itemIndex, nextSchema) =>
+    onModulesChange(modules.map((m) => {
+      if (m.id !== moduleId) return m
+      const prevSchema = itemSchemaFor(m.type, m.items[itemIndex])
+      const prevByKey = new Map(prevSchema.map((f) => [f.key, f]))
+      const nextByKey = new Map(nextSchema.map((f) => [f.key, f]))
+      const items = m.items.map((it, i) => {
+        if (i !== itemIndex) return it
+        const next = { ...it, schema: nextSchema }
+        for (const k of Object.keys(it)) {
+          if (k !== 'schema' && !nextByKey.has(k)) delete next[k]
+        }
+        for (const f of nextSchema) {
+          const prev = prevByKey.get(f.key)
+          if (!prev) next[f.key] = f.type === 'tags' ? [] : ''
+          else if (prev.type !== f.type) next[f.key] = convertValue(prev, f, it[f.key])
+        }
+        return next
+      })
+      return { ...m, items }
+    }))
+
+  const resetSchema = (moduleId, itemIndex) =>
+    onModulesChange(modules.map((m) => {
+      if (m.id !== moduleId) return m
+      const def = defaultSchemaFor(m.type)
+      const prevByKey = new Map(itemSchemaFor(m.type, m.items[itemIndex]).map((f) => [f.key, f]))
+      const items = m.items.map((it, i) => {
+        if (i !== itemIndex) return it
+        const next = { ...it }
+        delete next.schema
+        for (const f of def) {
+          const prev = prevByKey.get(f.key)
+          if (prev && prev.type !== f.type) next[f.key] = convertValue(prev, f, it[f.key])
+          else if (next[f.key] === undefined) next[f.key] = f.type === 'tags' ? [] : ''
+        }
+        return next
+      })
       return { ...m, items }
     }))
 
@@ -285,18 +442,43 @@ export default function EditorPanel({
     dragIdRef.current = null
     setDragId(null)
     setOverId(null)
+    setDropIndicator(null)
+  }
+  const updateDropIndicator = (e) => {
+    const container = listRef.current
+    if (!container) return
+    const cards = [...container.querySelectorAll('.module-card')]
+    const containerTop = container.getBoundingClientRect().top
+    let top = null
+    let insertAt = cards.length
+    for (let i = 0; i < cards.length; i++) {
+      const rect = cards[i].getBoundingClientRect()
+      if (e.clientY < rect.top + rect.height / 2) {
+        top = rect.top - containerTop - 4
+        insertAt = i
+        break
+      }
+    }
+    if (top === null && cards.length) {
+      const last = cards[cards.length - 1].getBoundingClientRect()
+      top = last.bottom - containerTop + 2
+    }
+    setDropIndicator({ top, insertAt })
   }
   const onDrop = (e, targetId) => {
     e.preventDefault()
     const sourceId = e.dataTransfer.getData('text/plain') || dragIdRef.current || dragId
-    if (!sourceId || sourceId === targetId) { onDragEnd(); return }
-    if (sourceId === modules.find((m) => m.type === 'basic')?.id && basicPinned) {
-      onDragEnd()
-      return
-    }
+    const basic = modules.find((m) => m.type === 'basic')
+    if (!sourceId || (basicPinned && sourceId === basic?.id)) { onDragEnd(); return }
     const from = modules.findIndex((m) => m.id === sourceId)
-    const to = modules.findIndex((m) => m.id === targetId)
-    if (from === -1 || to === -1) { onDragEnd(); return }
+    if (from === -1) { onDragEnd(); return }
+    let insertAt = dropIndicator?.insertAt
+    if (insertAt === undefined) {
+      const to = modules.findIndex((m) => m.id === targetId)
+      insertAt = to === -1 ? from : to
+    }
+    let to = insertAt > from ? insertAt - 1 : insertAt
+    if (to === from) { onDragEnd(); return }
     const next = [...modules]
     const [moved] = next.splice(from, 1)
     next.splice(to, 0, moved)
@@ -330,12 +512,17 @@ export default function EditorPanel({
         ) : tab === 'style' ? (
           <StylePanel settings={resume.settings} onChange={onSettingsChange} onOpenBuilder={() => setTab('custom')} />
         ) : (
-          <div className="module-list">
+          <div
+            className="module-list"
+            ref={listRef}
+            onDragOver={(e) => { if (dragIdRef.current || dragId) { e.preventDefault(); updateDropIndicator(e) } }}
+          >
             <div className="editor-tip">
               {basicPinned
                 ? '拖拽手柄或使用 ↑↓ 按钮调整模块顺序；此模板中「基本信息」固定显示在侧栏/顶部'
                 : '拖拽手柄或使用 ↑↓ 按钮调整模块顺序，顺序将实时同步到右侧预览；点击眼睛图标可控制显隐'}
             </div>
+            <div className={`drop-indicator ${dropIndicator ? 'is-visible' : ''}`} style={dropIndicator ? { top: dropIndicator.top } : undefined} />
             {modules.map((m, index) => (
               <ModuleCard
                 key={m.id}
@@ -356,6 +543,8 @@ export default function EditorPanel({
                 onDeleteItem={deleteItem}
                 onMoveItem={moveItem}
                 onDeleteModule={deleteModule}
+                onSchemaChange={applySchema}
+                onResetSchema={resetSchema}
               />
             ))}
 

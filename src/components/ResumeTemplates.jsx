@@ -1,6 +1,26 @@
 import { Phone, Mail, MapPin, Link2 } from 'lucide-react'
-import { DEFAULT_CUSTOM_LAYOUT } from '../data/resumeData'
+import { DEFAULT_CUSTOM_LAYOUT, itemSchemaFor, normalizeTags } from '../data/resumeData'
 import { hasRichMarkup, sanitizeHtml } from '../utils/richText'
+
+const PRIMARY_KEYS = {
+  education: ['school'],
+  work: ['company'],
+  project: ['name'],
+  certificate: ['name'],
+  custom: ['title'],
+}
+const DATE_KEYS = new Set(['startDate', 'endDate', 'date'])
+const plainText = (v) => (Array.isArray(v) ? v.join('、') : String(v ?? '').trim())
+
+function TagsLine({ value }) {
+  const tags = normalizeTags(value)
+  if (!tags.length) return null
+  return (
+    <div className="r-tags">
+      {tags.map((tag) => <span className="r-tag" key={tag}>{tag}</span>)}
+    </div>
+  )
+}
 
 function RichBlock({ value, className = '', list = true }) {
   if (!value) return null
@@ -117,45 +137,55 @@ function BasicView({ basic, variant = 'classic' }) {
 
 function Entry({ module, item, variant }) {
   const { type } = module
-  const lines = splitLines(item.description || item.detail || '')
-  const date = item.date || dateRange(item.startDate, item.endDate)
-
-  let title = ''
-  let subtitle = ''
-  let showDate = date
-  let bullets = lines
+  const schema = itemSchemaFor(type, item)
 
   if (type === 'summary') {
-    return <RichBlock value={item.content} className="r-summary" list={false} />
-  } else if (type === 'skill') {
     return (
-      <div className="r-skill-row">
-        <span className="r-skill-name">{item.name}</span>
-        {item.level && <span className="r-skill-level">{item.level}</span>}
-        <RichBlock value={item.detail} className="r-skill-detail" list={false} />
-      </div>
+      <>
+        {schema.map((field) => (
+          <RichBlock
+            key={field.key}
+            value={item[field.key]}
+            className="r-summary"
+            list={Boolean(field.list)}
+          />
+        ))}
+      </>
     )
-  } else if (type === 'education') {
-    title = item.school
-    subtitle = join(item.major, item.degree)
-  } else if (type === 'work') {
-    title = item.company
-    subtitle = join(item.position, item.department)
-  } else if (type === 'project') {
-    title = item.name
-    subtitle = item.role
-  } else if (type === 'certificate') {
-    title = item.name
-    subtitle = item.issuer
-    showDate = item.date
-    bullets = []
-  } else {
-    title = item.title
-    subtitle = item.subtitle
-    bullets = lines
   }
 
-  const richDescription = hasRichMarkup(item.description || '')
+  if (type === 'skill') {
+    const nameField = schema.find((f) => f.key === 'name') ||
+      schema.find((f) => f.type !== 'richtext' && f.type !== 'tags') || schema[0]
+    const shortFields = schema.filter((f) => f !== nameField && f.type !== 'richtext' && f.type !== 'tags')
+    const bodyFields = schema.filter((f) => f.type === 'richtext' || f.type === 'tags')
+    return (
+      <div className="r-skill-row">
+        <span className="r-skill-name">{plainText(item[nameField?.key]) || '未命名技能'}</span>
+        {shortFields.map((f) => {
+          const text = plainText(item[f.key])
+          return text ? <span className="r-skill-level" key={f.key}>{text}</span> : null
+        })}
+        {bodyFields.map((f) => f.type === 'richtext'
+          ? <RichBlock key={f.key} value={item[f.key]} className="r-skill-detail" list={Boolean(f.list)} />
+          : <TagsLine key={f.key} value={item[f.key]} />)}
+      </div>
+    )
+  }
+
+  const primaryKey = (PRIMARY_KEYS[type] || []).find((k) => schema.some((f) => f.key === k)) ||
+    schema.find((f) => f.type !== 'richtext' && f.type !== 'tags' && !DATE_KEYS.has(f.key))?.key
+  const dateFields = schema.filter((f) => f.type === 'date' || DATE_KEYS.has(f.key))
+  const subtitleFields = schema.filter((f) =>
+    f.key !== primaryKey && !dateFields.includes(f) && f.type !== 'richtext' && f.type !== 'tags')
+  const bodyFields = schema.filter((f) => f.type === 'richtext' || f.type === 'tags')
+
+  const title = plainText(item[primaryKey])
+  const subtitle = subtitleFields.map((f) => plainText(item[f.key])).filter(Boolean).join(' · ')
+  const start = plainText(item.startDate)
+  const end = plainText(item.endDate)
+  const dateParts = dateFields.map((f) => plainText(item[f.key])).filter(Boolean)
+  const showDate = (start || end) ? dateRange(start, end) : dateParts.join(' · ')
 
   return (
     <div className={`r-entry r-entry--${variant}`}>
@@ -166,15 +196,14 @@ function Entry({ module, item, variant }) {
         </div>
         {showDate && <span className="r-entry-date">{showDate}</span>}
       </div>
-      {type === 'certificate' ? (
-        <RichBlock value={item.description} className="r-entry-rich" list={false} />
-      ) : richDescription ? (
-        <RichBlock value={item.description} className="r-entry-bullets" list />
-      ) : bullets.length > 0 ? (
-        <ul className="r-bullets">
-          {bullets.map((line, i) => <li key={i}>{line}</li>)}
-        </ul>
-      ) : null}
+      {bodyFields.map((f) => f.type === 'richtext'
+        ? <RichBlock
+            key={f.key}
+            value={item[f.key]}
+            className={f.list ? 'r-entry-bullets' : 'r-entry-rich'}
+            list={Boolean(f.list)}
+          />
+        : <TagsLine key={f.key} value={item[f.key]} />)}
     </div>
   )
 }

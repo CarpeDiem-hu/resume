@@ -4,6 +4,7 @@ import {
   Trash2, Copy, Check, RotateCcw, Code2, BookmarkPlus, Sparkles, X,
 } from 'lucide-react'
 import { CUSTOM_STYLE_OPTIONS, DEFAULT_CUSTOM_LAYOUT, TEMPLATES, MODULE_META } from '../data/resumeData'
+import { useFlipReorder } from '../utils/useFlipReorder'
 import ModuleIcon from './ModuleIcon'
 
 let uid = 0
@@ -45,12 +46,14 @@ function SliderRow({ label, value, min, max, step = 1, unit = 'px', onChange }) 
   )
 }
 
-function ZoneChip({ module, zoneKey, onMove, onHide, onDragStart }) {
+function ZoneChip({ module, zoneKey, dragging, onMove, onHide, onDragStart, onDragEnd }) {
   return (
     <div
-      className="zone-chip"
+      data-flip-id={module.id}
+      className={`zone-chip ${dragging ? 'is-dragging' : ''}`}
       draggable
       onDragStart={(e) => onDragStart(e, module.id)}
+      onDragEnd={onDragEnd}
     >
       <GripVertical size={13} className="zone-chip-grip" />
       <ModuleIcon type={module.type} size={13} />
@@ -146,6 +149,10 @@ export default function CustomTemplatePanel({
     onToast('已新增内容分区，可在「简历内容」中填写')
   }
 
+  const zoneAreaRef = useRef(null)
+  const flipKey = modules.map((m) => `${m.id}:${m.visible ? '1' : '0'}:${placementKey(m)}`).join('|')
+  useFlipReorder(zoneAreaRef, flipKey)
+
   const dragStart = (e, id) => {
     dragIdRef.current = id
     setDragId(id)
@@ -182,9 +189,11 @@ export default function CustomTemplatePanel({
             key={m.id}
             module={m}
             zoneKey={zoneKey}
+            dragging={dragId === m.id}
             onMove={moveInZone}
             onHide={toggleVisible}
             onDragStart={dragStart}
+            onDragEnd={dragEnd}
           />
         ))}
         {zoneModules.length === 0 && <div className="zone-empty">拖拽分区到此处</div>}
@@ -273,6 +282,7 @@ export default function CustomTemplatePanel({
           拖拽分区到目标栏位；点击 × 可从版式移除，下方随时恢复
           {layout.headerStyle !== 'none' && '。基本信息已作为页眉展示'}
         </div>
+        <div ref={zoneAreaRef} className="zone-area">
         {twoColumns ? (
           <div className="zone-grid">
             {renderZone(sideKey, sideLabel)}
@@ -286,13 +296,16 @@ export default function CustomTemplatePanel({
                 key={m.id}
                 module={m}
                 zoneKey="single"
+                dragging={dragId === m.id}
                 onMove={(id, _zone, delta) => moveSingle(id, delta)}
                 onHide={toggleVisible}
                 onDragStart={dragStart}
+                onDragEnd={dragEnd}
               />
             ))}
           </div>
         )}
+        </div>
         {hiddenModules.length > 0 && (
           <div className="hidden-zones">
             <div className="cust-label">已移除的分区</div>
